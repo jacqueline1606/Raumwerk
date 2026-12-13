@@ -612,7 +612,7 @@ $('#floors').onclick = async e => {
   const i = +b.dataset.fl;
   if (i !== P.cur) { switchFloor(i); return; }
   const f = P.floors[i]; syncFloor();
-  const ok = await dialog('Geschoss', `<div class="f2"><div><label>Name</label><input type="text" id="fN" value="${esc(f.name)}"></div><div><label>Raumhöhe (m)</label><input type="number" id="fH" step="0.05" value="${f.H}" inputmode="decimal"></div></div><p class="hint">Geschosse liegen in 3D übereinander (Decke 25 cm). Reihenfolge: von unten nach oben.</p>${P.floors.length > 1 ? '<label class="toggle" style="display:flex;gap:8px;align-items:center;color:var(--acc);margin-top:8px"><input type="checkbox" id="fDel" style="width:20px;height:20px"> Dieses Geschoss löschen</label>' : ''}`);
+  const ok = await dialog('Geschoss', `<div class="f2"><div><label>Name</label><input type="text" id="fN" value="${esc(f.name)}"></div><div><label>Raumhöhe (m)</label><input type="number" id="fH" step="0.05" value="${f.H}" inputmode="decimal"></div></div><label class="btn file" style="margin-top:10px;width:100%;justify-content:center">Grundriss-Bild für ${esc(f.name)} importieren<input type="file" accept="image/*" class="pickPlan" data-here="1"></label><p class="hint">Geschosse liegen in 3D übereinander (Decke 25 cm). Reihenfolge: von unten nach oben.</p>${P.floors.length > 1 ? '<label class="toggle" style="display:flex;gap:8px;align-items:center;color:var(--acc);margin-top:8px"><input type="checkbox" id="fDel" style="width:20px;height:20px"> Dieses Geschoss löschen</label>' : ''}`);
   if (!ok) return;
   if ($('#fDel') && $('#fDel').checked) { P.floors.splice(i, 1); P.cur = Math.max(0, i - 1); mirrorFloor(); undoStack.length = 0; sel = null; renderFloors(); changed(); fitPlan(); return; }
   f.name = ($('#fN').value.trim() || f.name).slice(0, 20); P.H = clamp(+$('#fH').value || f.H, 2, 6); syncFloor(); renderFloors(); changed();
@@ -1145,12 +1145,14 @@ function netPost(url, headers, body) {
 const REC = {on: false, src: null, cv: null, w: 0, h: 0, gray: null, res: null, names: [], mpp: 0.025, blur: 'auto', opts: {sens: 0, fine: 1, gap: 1}, ai: null};
 const RCOL = ['#3d7cc9', '#2f9e66', '#d08a1e', '#8e4bc4', '#1aa3ad', '#c94b7b', '#6d8a2e', '#b4572f'];
 const recQueue = [];
-$$('.pickPlan').forEach(inp => inp.onchange = e => {
-  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+// gilt für alle Datei-Felder mit class="pickPlan", auch die in Dialogen erzeugten
+document.addEventListener('change', e => {
+  const inp = e.target; if (!inp.classList || !inp.classList.contains('pickPlan')) return;
+  const files = [...inp.files]; inp.value = ''; if (!files.length) return;
   $('#dlg').style.display = 'none'; closeSheets();
-  syncFloor(); const empty = !P.rooms.length;
-  files.forEach((f, i) => recQueue.push({file: f, target: i === 0 && empty ? P.cur : 'new', n: i + 1, of: files.length}));
-  nextRecog();
+  syncFloor(); const empty = !P.rooms.length, here = inp.dataset.here === '1';
+  files.forEach((f, i) => recQueue.push({file: f, target: i === 0 && (empty || here) ? P.cur : 'new', n: i + 1, of: files.length}));
+  if (!REC.on) nextRecog();
 });
 function nextRecog() {
   const job = recQueue.shift(); if (!job) return;
