@@ -233,10 +233,10 @@
     let W = dilate(erode(dark, w, h, r), w, h, r + 0.5);
     // kleine Bruchstücke (Text in Fettdruck, Punkte) entfernen
     {
-      const lb = label(W, w, h), minA = Math.max(30, thick * thick * 3);
+      const lb = label(W, w, h), minA = Math.max(30, thick * thick * 0.6);
       const bb = Array.from({length: lb.n + 1}, () => [w, h, -1, -1]);
       for (let k = 0; k < n; k++) { const id = lb.L[k]; if (!id) continue; const x = k % w, y = (k / w) | 0, b = bb[id]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
-      for (let k = 0; k < n; k++) { const id = lb.L[k]; if (!id) continue; const b = bb[id]; if (lb.areas[id] < minA || Math.max(b[2] - b[0], b[3] - b[1]) < thick * 3) W[k] = 0; }
+      for (let k = 0; k < n; k++) { const id = lb.L[k]; if (!id) continue; const b = bb[id]; if (lb.areas[id] < minA || Math.max(b[2] - b[0], b[3] - b[1]) < thick * 0.9) W[k] = 0; }
     }
     // Wandstärke aus der bereinigten Maske
     const dW = dist(W, w, h), wr = [];
@@ -337,8 +337,8 @@
           const o1 = rooms.some(Q => Q !== R && inPoly(cx + L.n[0] * probe, cy + L.n[1] * probe, Q.poly));
           let type = o1 ? 'door' : 'win';
           if (!o1 && gl < T * 5) { // außen: Türbogen (Viertelkreis um ein Lückenende, Radius = Lückenbreite) -> Haustür
-            for (const hs of [-1, 1]) {
-              const hx = cx + ux * hs * gl / 2, hy = cy + uy * hs * gl / 2; let c = 0;
+            for (const hs of [-1, 1]) for (const off of [0, -1, 1]) {
+              const ow = off * (L.wall || T) / 2, hx = cx + ux * hs * gl / 2 + L.n[0] * ow, hy = cy + uy * hs * gl / 2 + L.n[1] * ow; let c = 0;
               for (let k = 0; k < 180; k++) {
                 const ang = k / 180 * Math.PI * 2, px = Math.round(hx + Math.cos(ang) * gl), py = Math.round(hy + Math.sin(ang) * gl);
                 let hit = false;
