@@ -240,7 +240,8 @@ const CAT = {
   becken: ['Waschtisch mit Becken', 0.8, 0.48, 0.85, '#efeee9'], teppich: ['Teppich', 2.0, 1.4, 0.01, '#c99a3a'], pflanze: ['Pflanze', 0.45, 0.45, 1.2, '#6f8f6a'],
   lampe: ['Stehlampe', 0.35, 0.35, 1.6, '#4a4c4f'],
   ofen: ['Holzofen', 0.55, 0.5, 1.1, '#3a3a3c'], kuecheL: ['Küche L-Form', 2.7, 1.8, 0.9, '#efeee9'],
-  waschm: ['Waschmaschine', 0.6, 0.6, 0.85, '#f6f6f4'], trockner: ['Trockner', 0.6, 0.6, 0.85, '#f6f6f4'], spiegel: ['Spiegelschrank', 0.8, 0.15, 0.7, '#efeee9']
+  waschm: ['Waschmaschine', 0.6, 0.6, 0.85, '#f6f6f4'], trockner: ['Trockner', 0.6, 0.6, 0.85, '#f6f6f4'], spiegel: ['Spiegelschrank', 0.8, 0.15, 0.7, '#efeee9'],
+  sofaL: ['Ecksofa L-Form', 2.6, 1.7, 0.85, '#8d8f91'], hochbett: ['Hochbett', 0.95, 2.05, 1.85, '#b88a5a'], kinderbett: ['Kinderbett', 0.76, 1.46, 0.9, '#efeee9']
 };
 const ELEV = {haenge: 1.45, spiegel: 1.2};
 function demo() {
@@ -443,9 +444,9 @@ function drawPlan() {
     const ww = it.w * s, dd = it.d * s, im = it.img ? imgEl(it.img) : null;
     x.fillStyle = it.type === 'teppich' ? it.color + '99' : it.color; x.strokeStyle = dark ? '#ddd' : '#3a3834'; x.lineWidth = 1;
     if (im) { x.fillStyle = '#ffffffcc'; x.fillRect(-ww / 2, -dd / 2, ww, dd); const k = Math.min(ww / im.width, dd / im.height); x.drawImage(im, -im.width * k / 2, -im.height * k / 2, im.width * k, im.height * k); }
-    else if (it.type === 'kuecheL') { const t = .6 * s, sd = it.mirror ? -1 : 1, Lp = [[-ww / 2, -dd / 2], [ww / 2, -dd / 2], [ww / 2, -dd / 2 + t], [-ww / 2 + t, -dd / 2 + t], [-ww / 2 + t, dd / 2], [-ww / 2, dd / 2]].map(p => [p[0] * sd, p[1]]); x.beginPath(); Lp.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.fill(); x.stroke(); }
+    else if (it.type === 'kuecheL' || it.type === 'sofaL') { const t = (it.type === 'sofaL' ? Math.min(.95, it.d * .55) : .6) * s, sd = it.mirror ? -1 : 1, Lp = [[-ww / 2, -dd / 2], [ww / 2, -dd / 2], [ww / 2, -dd / 2 + t], [-ww / 2 + t, -dd / 2 + t], [-ww / 2 + t, dd / 2], [-ww / 2, dd / 2]].map(p => [p[0] * sd, p[1]]); x.beginPath(); Lp.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.fill(); x.stroke(); }
     else x.fillRect(-ww / 2, -dd / 2, ww, dd);
-    if (it.type !== 'kuecheL') x.strokeRect(-ww / 2, -dd / 2, ww, dd);
+    if (it.type !== 'kuecheL' && it.type !== 'sofaL') x.strokeRect(-ww / 2, -dd / 2, ww, dd);
     x.beginPath(); x.moveTo(-ww / 2, dd / 2 - 2); x.lineTo(ww / 2, dd / 2 - 2); x.lineWidth = 3; x.strokeStyle = dark ? '#fff8' : '#0006'; x.stroke(); // Vorderkante
     if (!im && it.type !== 'teppich') { x.rotate(-it.rot * DEG); const ca = Math.abs(Math.cos(it.rot * DEG)), sa = Math.abs(Math.sin(it.rot * DEG)), ext = ca * ww + sa * dd, ey = sa * ww + ca * dd;
       x.font = '11px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; let t = it.name; while (t.length > 3 && x.measureText(t).width > ext - 6) t = t.slice(0, -2) + '…';
@@ -880,7 +881,7 @@ function updateProps(open) {
     <div class="row"><button class="btn" data-rot="-90">↺ 90°</button><button class="btn" data-rot="-15">↺ 15°</button><button class="btn" data-rot="15">↻ 15°</button><button class="btn" data-rot="90">↻ 90°</button></div>
     ${it.img ? '<p class="hint">Foto-Möbel: im 3D als freigestelltes Bild in Originalgröße. Breite und Höhe sollten zum Produkt passen.</p>' : `<h3>Farbe</h3><div class="sw">${COLORS.map(c => `<button aria-label="Farbe" data-col="${c}" class="${c === it.color ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>`}
     ${it.link ? `<p class="hint">Quelle: <a href="#" id="pLink">${esc(it.link.replace(/^https?:\/\//, '').slice(0, 50))}</a></p>` : ''}
-    <div class="row">${it.type === 'kuecheL' ? '<button class="btn" id="pMir">Spiegeln</button>' : ''}<button class="btn" id="pDup">Duplizieren</button><button class="btn red" id="pDel">Löschen</button></div>`;
+    <div class="row">${it.type === 'kuecheL' || it.type === 'sofaL' ? '<button class="btn" id="pMir">Spiegeln</button>' : ''}<button class="btn" id="pDup">Duplizieren</button><button class="btn red" id="pDel">Löschen</button></div>`;
   }
   const keepFocus = document.activeElement && B.contains(document.activeElement) ? document.activeElement.id : null;
   if (!open && keepFocus) { refreshPropValues(); return; }
@@ -1048,6 +1049,24 @@ function parts(it) {
         const n = Math.max(1, Math.round((front === 'v' ? su : sv) / .6)); for (let i = 0; i < n; i++) { if (front === 'v') add(u - su / 2 + su / n * (i + .5), v + sv / 2 + .005, .11, su / n - .01, .01, h - .12, lt); else add(u + sd * (su / 2 + .005), v - sv / 2 + sv / n * (i + .5), .11, .01, sv / n - .01, h - .12, lt); } };
       run(0, -d / 2 + t / 2, w, t, 'v'); run(sd * (-w / 2 + t / 2), t / 2, t, d - t, 's');
       add(sd * (w / 4), -d / 2 + t / 2, h + .04, .5, .4, .01, steel); add(sd * (-w / 2 + t / 2), d / 4, h + .04, .5, .55, .01, hex('#222')); break; }
+    case 'sofaL': { // Rückenlehne hinten über die ganze Breite, Schenkel (Recamiere) links; gespiegelt rechts
+      const sd = it.mirror ? -1 : 1, t = Math.min(.95, d * .55), sh = h * .5, arm = .18;
+      add(0, -d / 2 + t / 2, .08, w, t, sh - .08, c); add(sd * (-w / 2 + t / 2), t / 2, .08, t, d - t, sh - .08, c);
+      add(0, -d / 2 + .1, .08, w, .2, h - .08, dk); add(sd * (w / 2 - arm / 2), -d / 2 + t / 2 + .05, .08, arm, t - .1, h * .72 - .08, dk);
+      add(sd * (-w / 2 + .1), 0, .08, .2, d, h - .08, dk);
+      add(sd * .15, -d / 2 + t / 2 + .08, sh, w - arm - .45, t - .3, .1, lt); add(sd * (-w / 2 + t / 2 + .08), t / 2 + .05, sh, t - .3, d - t - .2, .1, lt);
+      [[-1, -1], [1, -1], [-1, 1]].forEach(([a, b]) => add(sd * a * (w / 2 - .06), b * (d / 2 - .06), 0, .05, .05, .08, metal)); break; }
+    case 'hochbett': { // Liegefläche oben, Leiter, Absturzsicherung, Platz darunter
+      const ly = h - .45; [-1, 1].forEach(sx => [-1, 1].forEach(sz => add(sx * (w / 2 - .035), sz * (d / 2 - .035), 0, .07, .07, h, c)));
+      add(0, 0, ly, w, d, .12, c); add(0, .03, ly + .12, w - .08, d - .1, .14, white); add(0, -d / 2 + .3, ly + .26, w * .7, .35, .1, white);
+      add(-w / 2 + .02, .15, ly + .12, .04, d - .45, .3, c); add(w / 2 - .02, 0, ly + .12, .04, d - .08, .3, c); add(0, -d / 2 + .02, ly + .12, w, .04, .3, c); add(0, d / 2 - .02, ly + .12, w, .04, .3, c);
+      for (let k = 1; k <= 4; k++) add(-w / 2 - .04, d / 2 - .25, ly * k / 5, .05, .3, .03, c); add(-w / 2 - .04, d / 2 - .1, 0, .04, .04, ly + .4, c); add(-w / 2 - .04, d / 2 - .4, 0, .04, .04, ly + .4, c); break; }
+    case 'kinderbett': { // Gitterbett
+      [-1, 1].forEach(sx => [-1, 1].forEach(sz => add(sx * (w / 2 - .025), sz * (d / 2 - .025), 0, .05, .05, h, c)));
+      add(0, 0, .3, w, d, .04, c); add(0, 0, .34, w - .06, d - .06, .1, white);
+      for (const sz of [-1, 1]) { add(0, sz * (d / 2 - .02), h - .05, w, .04, .05, c); add(0, sz * (d / 2 - .02), .3, w, .04, .05, c); for (let k = 1; k < 7; k++) add(-w / 2 + w * k / 7, sz * (d / 2 - .02), .35, .025, .025, h - .4, c); }
+      for (const sx of [-1, 1]) { add(sx * (w / 2 - .02), 0, h - .05, .04, d, .05, c); add(sx * (w / 2 - .02), 0, .3, .04, d, .05, c); for (let k = 1; k < 13; k++) add(sx * (w / 2 - .02), -d / 2 + d * k / 13, .35, .025, .025, h - .4, c); }
+      break; }
     default: add(0, 0, 0, w, d, h, c);
   }
   return B;
