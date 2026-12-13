@@ -30,7 +30,10 @@ header h1{font-size:19px;margin:0 6px 0 4px;letter-spacing:-.01em}
 #hud{right:10px;top:10px;flex-direction:column}
 #hud3{right:10px;top:10px;flex-direction:column;display:none}
 .mode3d #hud{display:none}.mode3d #hud3{display:flex}
-#hint{left:10px;top:10px;right:64px;pointer-events:none}
+#hint{left:10px;top:58px;right:64px;pointer-events:none}
+#floors{left:10px;top:10px;right:64px;flex-wrap:wrap;gap:6px}
+#floors button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:6px 14px;min-height:40px;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+#floors button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #hint span{pointer-events:auto}
 #hint span{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:14px;color:var(--mute);box-shadow:0 2px 8px rgba(0,0,0,.08)}
 #hint span:empty{display:none}
@@ -112,6 +115,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
   <div id="stage">
     <canvas id="plan"></canvas>
     <canvas id="gl"></canvas>
+    <div class="float" id="floors"></div>
     <div class="float" id="hint"><span id="hintTxt"></span></div>
     <div class="float" id="hud">
       <button class="icon" id="fit" aria-label="Alles zeigen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -151,14 +155,14 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
 <div class="sheet" id="set"><div class="grab"></div>
   <h2>Haus &amp; Projekt <button class="btn x" data-close>Schließen</button></h2>
   <div class="f2">
-    <div><label for="sH">Raumhöhe (m)</label><input type="number" id="sH" step="0.05" min="2" max="6" inputmode="decimal"></div>
+    <div><label for="sH">Raumhöhe dieses Geschosses (m)</label><input type="number" id="sH" step="0.05" min="2" max="6" inputmode="decimal"></div>
     <div><label for="sTe">Außenwand (cm)</label><input type="number" id="sTe" step="1" min="5" max="80" inputmode="numeric"></div>
     <div><label for="sT">Innenwand (cm)</label><input type="number" id="sT" step="1" min="5" max="60" inputmode="numeric"></div>
   </div>
   <p class="hint" id="sum"></p>
   <h3>Grundriss aus Bild</h3>
-  <p class="hint" style="margin-top:0">Foto, Scan oder Exposé-Bild eines Grundrisses: Wände, Räume, Türen und Fenster werden erkannt.</p>
-  <div class="row" style="margin-top:6px"><label class="btn pri file">Grundriss-Bild wählen<input type="file" accept="image/*" class="pickPlan"></label></div>
+  <p class="hint" style="margin-top:0">Foto, Scan oder Exposé-Bild: Wände, Räume, Türen und Fenster werden erkannt. Mehrere Bilder auf einmal (z. B. EG und OG) werden nacheinander geprüft und je ein Geschoss.</p>
+  <div class="row" style="margin-top:6px"><label class="btn pri file">Grundriss-Bilder wählen<input type="file" accept="image/*" class="pickPlan" multiple></label></div>
   <div class="row" style="margin-top:8px"><button class="btn" id="calibBtn">Maßstab mit bekannter Strecke korrigieren</button></div>
   <div id="underBox" style="display:none">
     <label for="uOp" style="margin-top:10px">Vorlage-Bild im Plan: Deckkraft</label><input type="range" id="uOp" min="0" max="1" step="0.05">
@@ -179,6 +183,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
   <div id="recStage"><canvas id="recC"></canvas><div class="busy" id="recBusy">Erkenne Wände und Räume …</div></div>
   <div id="recPanel">
     <p class="hint" id="recInfo" style="margin-top:0"></p>
+    <label style="margin-top:6px">Übernehmen in Geschoss <span id="recJob" style="float:right"></span></label><div class="row" id="recTarget" style="margin-top:4px"></div>
     <div class="f2"><div><label for="recW">Außenbreite (m)</label><input type="number" id="recW" step="0.01" inputmode="decimal"></div><div><label for="recD">Außentiefe (m)</label><input type="number" id="recD" step="0.01" inputmode="decimal"></div></div>
     <p class="hint">Außenmaß des Gebäudes wie an der äußeren Maßkette (z. B. 7,28 m). Alles andere wird daraus berechnet; Räume werden mit lichten Innenmaßen angezeigt.</p>
     <div class="row"><button class="btn" id="recMeas">Strecke im Bild messen</button><button class="btn" id="recAI">Mit KI Namen &amp; Maße lesen</button></div>
@@ -272,12 +277,13 @@ let saveT;
 function save() {
   clearTimeout(saveT);
   saveT = setTimeout(() => {
-    const data = JSON.parse(JSON.stringify(P));
+    syncFloor(); const data = JSON.parse(JSON.stringify(P));
     if (db) { try { db.transaction('kv', 'readwrite').objectStore('kv').put(data, 'project'); return; } catch (e) {} }
     try { localStorage.setItem('raumwerk.project', JSON.stringify(data)); } catch (e) { toast('Speichern fehlgeschlagen – Speicher voll?'); }
   }, 300);
 }
-let P = demo();
+const FKEYS = ['rooms', 'openings', 'items', 'under', 'H', 'T', 'Te'];
+let P = sanitize(demo());
 const undoStack = [];
 function snap() { undoStack.push(JSON.stringify({rooms: P.rooms, openings: P.openings, items: P.items, H: P.H, T: P.T, Te: P.Te})); if (undoStack.length > 60) undoStack.shift(); }
 $('#undo').onclick = () => {
@@ -287,9 +293,9 @@ $('#undo').onclick = () => {
 function changed() { geomDirty = true; save(); drawPlan(); need3d = true; }
 
 /* ================= Geometrie ================= */
-function wallSegs() {
+function wallSegs(F = P) {
   const E = [], V = [];
-  for (const r of P.rooms) r.pts.forEach((p, i) => { const q = r.pts[(i + 1) % r.pts.length]; E.push([p[0], p[1], q[0], q[1]]); V.push(p); });
+  for (const r of F.rooms) r.pts.forEach((p, i) => { const q = r.pts[(i + 1) % r.pts.length]; E.push([p[0], p[1], q[0], q[1]]); V.push(p); });
   const out = new Map();
   for (const [x1, y1, x2, y2] of E) {
     const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy; if (L2 < 1e-6) continue;
@@ -307,8 +313,8 @@ function wallSegs() {
       if (!out.has(key)) out.set(key, Object.assign([a[0], a[1], b[0], b[1]], {n: 0})); out.get(key).n++;
     }
   }
-  const Te = P.Te || P.T;
-  return [...out.values()].map(sg => { sg.t = sg.n >= 2 ? P.T : Te; sg.ext = sg.n < 2; return sg; });
+  const Te = F.Te || F.T;
+  return [...out.values()].map(sg => { sg.t = sg.n >= 2 ? F.T : Te; sg.ext = sg.n < 2; return sg; });
 }
 // Lichte Maße: Raumumriss um die halbe Wandstärke (innen bzw. außen) nach innen versetzt
 function innerPts(r) {
@@ -333,9 +339,9 @@ function projSeg(px, py, s) { // -> {t (0..1), d (Abstand), L, x, y}
   const t = clamp(((px - x1) * dx + (py - y1) * dy) / (L * L), 0, 1), x = x1 + t * dx, y = y1 + t * dy;
   return {t, d: Math.hypot(px - x, py - y), L, x, y};
 }
-function openingsOn(s) { // Öffnungen auf Wandsegment als Intervalle in Metern
+function openingsOn(s, F = P) { // Öffnungen auf Wandsegment als Intervalle in Metern
   const L = Math.hypot(s[2] - s[0], s[3] - s[1]), r = [];
-  for (const o of P.openings) { const p = projSeg(o.x, o.y, s); if (p.d < 0.06 && p.t > 0 && p.t < 1) r.push({o, a: clamp(p.t * L - o.w / 2, 0, L), b: clamp(p.t * L + o.w / 2, 0, L)}); }
+  for (const o of F.openings) { const p = projSeg(o.x, o.y, s); if (p.d < 0.06 && p.t > 0 && p.t < 1) r.push({o, a: clamp(p.t * L - o.w / 2, 0, L), b: clamp(p.t * L + o.w / 2, 0, L)}); }
   return r.sort((a, b) => a.a - b.a);
 }
 function area(pts) { let s = 0; pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; s += p[0] * q[1] - q[0] * p[1]; }); return s / 2; }
@@ -390,6 +396,11 @@ function drawPlan() {
   x.lineWidth = 1;
   for (let gx = Math.floor(gx0 / step) * step; gx <= gx1; gx += step) { const [sx] = W2S(gx, 0); x.strokeStyle = Math.abs(gx % 1) < 1e-6 ? (dark ? '#2c2a27' : '#e6e1d8') : (dark ? '#232120' : '#f0ece5'); x.beginPath(); x.moveTo(sx, 0); x.lineTo(sx, h); x.stroke(); }
   for (let gy = Math.floor(gy0 / step) * step; gy <= gy1; gy += step) { const [, sy] = W2S(0, gy); x.strokeStyle = Math.abs(gy % 1) < 1e-6 ? (dark ? '#2c2a27' : '#e6e1d8') : (dark ? '#232120' : '#f0ece5'); x.beginPath(); x.moveTo(0, sy); x.lineTo(w, sy); x.stroke(); }
+  // Geschoss darunter als Hilfe
+  if (P.floors && P.cur > 0) {
+    const F = P.floors[P.cur - 1]; x.strokeStyle = dark ? '#ffffff30' : '#00000024'; x.lineCap = 'square';
+    for (const sg of wallSegs(F)) { const [a, b] = W2S(sg[0], sg[1]), [c, d] = W2S(sg[2], sg[3]); x.lineWidth = Math.max(2, sg.t * s); x.beginPath(); x.moveTo(a, b); x.lineTo(c, d); x.stroke(); }
+  }
   // Vorlage-Bild
   if (P.under && P.under.show && P.images[P.under.img]) {
     const im = imgEl(P.under.img);
@@ -576,6 +587,37 @@ function finishDraw() {
   P.rooms.push(r); drawPts = []; hover = null; changed(); setTool('sel'); select({kind: 'room', id: r.id});
 }
 
+/* ---- Geschosse ---- */
+const FNAMES = ['EG', 'OG', '2. OG', '3. OG', '4. OG'];
+function renderFloors() {
+  const el = $('#floors'); if (!P.floors) return;
+  el.innerHTML = P.floors.map((f, i) => `<button data-fl="${i}" class="${i === P.cur ? 'on' : ''}">${esc(f.name)}</button>`).join('') + '<button data-fl="add" aria-label="Geschoss hinzufügen">＋ Geschoss</button>';
+}
+function switchFloor(i) {
+  if (i === P.cur) return;
+  syncFloor(); P.cur = i; mirrorFloor(); undoStack.length = 0; sel = null; closeSheets();
+  renderFloors(); geomDirty = true; need3d = true; save(); drawPlan(); fitPlan();
+  if (mode3) { cam.ty = floorBase(P.cur); if (walk) setWalk(true); }
+  toast(P.floors[i].name + ' – Rückgängig gilt je Geschoss');
+}
+function addFloor(name) {
+  syncFloor(); const prev = P.floors[P.floors.length - 1];
+  const f = {id: uid(), name: name || FNAMES[P.floors.length] || P.floors.length + '. OG', rooms: [], openings: [], items: [], under: null, H: prev.H || 2.5, T: prev.T, Te: prev.Te};
+  P.floors.push(f); const i = P.floors.length - 1; P.cur = -1; P.cur = i; mirrorFloor(); undoStack.length = 0; sel = null; renderFloors(); geomDirty = true; need3d = true; save(); drawPlan();
+  return i;
+}
+$('#floors').onclick = async e => {
+  const b = e.target.closest('[data-fl]'); if (!b) return;
+  if (b.dataset.fl === 'add') { addFloor(); toast(P.floors[P.cur].name + ' angelegt – zeichne Räume oder importiere einen Grundriss (☰)'); return; }
+  const i = +b.dataset.fl;
+  if (i !== P.cur) { switchFloor(i); return; }
+  const f = P.floors[i]; syncFloor();
+  const ok = await dialog('Geschoss', `<div class="f2"><div><label>Name</label><input type="text" id="fN" value="${esc(f.name)}"></div><div><label>Raumhöhe (m)</label><input type="number" id="fH" step="0.05" value="${f.H}" inputmode="decimal"></div></div><p class="hint">Geschosse liegen in 3D übereinander (Decke 25 cm). Reihenfolge: von unten nach oben.</p>${P.floors.length > 1 ? '<label class="toggle" style="display:flex;gap:8px;align-items:center;color:var(--acc);margin-top:8px"><input type="checkbox" id="fDel" style="width:20px;height:20px"> Dieses Geschoss löschen</label>' : ''}`);
+  if (!ok) return;
+  if ($('#fDel') && $('#fDel').checked) { P.floors.splice(i, 1); P.cur = Math.max(0, i - 1); mirrorFloor(); undoStack.length = 0; sel = null; renderFloors(); changed(); fitPlan(); return; }
+  f.name = ($('#fN').value.trim() || f.name).slice(0, 20); P.H = clamp(+$('#fH').value || f.H, 2, 6); syncFloor(); renderFloors(); changed();
+};
+
 /* ---- Werkzeuge ---- */
 async function calibAsk() {
   const [a, b] = drawPts, meas = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -713,8 +755,8 @@ if (gl) {
 }
 const hex = c => { const n = parseInt(c.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 class Mesh {
-  constructor() { this.v = []; }
-  tri(a, b, c, n, col, uv) { for (const [k, p] of [a, b, c].entries()) this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], col[3] == null ? 1 : col[3], uv ? uv[k][0] : 0, uv ? uv[k][1] : 0); }
+  constructor() { this.v = []; this.oy = 0; }
+  tri(a, b, c, n, col, uv) { for (const [k, p] of [a, b, c].entries()) this.v.push(p[0], p[1] + this.oy, p[2], n[0], n[1], n[2], col[0], col[1], col[2], col[3] == null ? 1 : col[3], uv ? uv[k][0] : 0, uv ? uv[k][1] : 0); }
   quad(a, b, c, d, n, col, uvs) { this.tri(a, b, c, n, col, uvs && [uvs[0], uvs[1], uvs[2]]); this.tri(a, c, d, n, col, uvs && [uvs[0], uvs[2], uvs[3]]); }
   // Quader: Mitte (x, y-unten, z), Größe, Drehung um Y; top = Farbe der Oberseite
   box(x, y, z, sx, sy, sz, rot, col, top) {
@@ -776,11 +818,16 @@ function buildScene() {
   const xs = P.rooms.flatMap(r => r.pts.map(p => p[0])), ys = P.rooms.flatMap(r => r.pts.map(p => p[1]));
   const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : 0, cz = ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0, R = 80;
   M.quad([cx - R, -.02, cz - R], [cx - R, -.02, cz + R], [cx + R, -.02, cz + R], [cx + R, -.02, cz - R], [0, 1, 0], hex('#c9cfc1'));
-  for (const r of P.rooms) for (const t of triangulate(r.pts)) { const [a, b, c] = t, f = hex(r.floor); let tri = [[a[0], .004, a[1]], [b[0], .004, b[1]], [c[0], .004, c[1]]]; const n1 = [b[0] - a[0], b[1] - a[1]], n2 = [c[0] - a[0], c[1] - a[1]]; if (n1[0] * n2[1] - n1[1] * n2[0] < 0) tri = [tri[0], tri[2], tri[1]]; M.tri(tri[0], tri[2], tri[1], [0, 1, 0], f); }
-  wallSegs().forEach((sg, i) => {
+  const photos = [];
+  syncFloor(); const keep = P.cur;
+  for (let fi = 0; fi <= keep; fi++) {
+  const F = P.floors[fi], base = floorBase(fi), H = F.H; M.oy = G.oy = base;
+  if (fi > 0) for (const r of F.rooms) for (const t of triangulate(r.pts)) { const [a, b, c] = t; let tri = [[a[0], -.25, a[1]], [b[0], -.25, b[1]], [c[0], -.25, c[1]]]; const n1 = [b[0] - a[0], b[1] - a[1]], n2 = [c[0] - a[0], c[1] - a[1]]; if (n1[0] * n2[1] - n1[1] * n2[0] > 0) tri = [tri[0], tri[2], tri[1]]; M.tri(tri[0], tri[2], tri[1], [0, -1, 0], [.85, .84, .82]); }
+  for (const r of F.rooms) for (const t of triangulate(r.pts)) { const [a, b, c] = t, f = hex(r.floor); let tri = [[a[0], .004, a[1]], [b[0], .004, b[1]], [c[0], .004, c[1]]]; const n1 = [b[0] - a[0], b[1] - a[1]], n2 = [c[0] - a[0], c[1] - a[1]]; if (n1[0] * n2[1] - n1[1] * n2[0] < 0) tri = [tri[0], tri[2], tri[1]]; M.tri(tri[0], tri[2], tri[1], [0, 1, 0], f); }
+  wallSegs(F).forEach((sg, i) => {
     const T = sg.t, L = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]), ux = (sg[2] - sg[0]) / L, uy = (sg[3] - sg[1]) / L, rot = Math.atan2(uy, ux), Hh = H + (i % 7) * .0007;
     const piece = (a, b, y0, y1, col, g) => { const m = (a + b) / 2; (g || M).box(sg[0] + ux * m, y0, sg[1] + uy * m, b - a, y1 - y0, T, rot, col, y1 >= Hh - .001 ? topC : col); };
-    let pos = -T / 2; const ops = openingsOn(sg);
+    let pos = -T / 2; const ops = openingsOn(sg, F);
     for (const op of ops) {
       if (op.a > pos) piece(pos, op.a, 0, Hh, wallC); const o = op.o, top = Math.min(Hh, (o.sill || 0) + o.h);
       if (o.sill > 0) piece(op.a, op.b, 0, o.sill, wallC); if (top < Hh) piece(op.a, op.b, top, Hh, wallC);
@@ -790,18 +837,19 @@ function buildScene() {
     }
     if (pos < L + T / 2) piece(pos, L + T / 2, 0, Hh, wallC);
   });
-  const photos = [];
-  for (const it of P.items) {
-    const rot = it.rot * DEG, e = it.elev || 0, isSel = sel && sel.kind === 'item' && sel.id === it.id;
+  for (const it of F.items) {
+    const rot = it.rot * DEG, e = it.elev || 0, isSel = fi === keep && sel && sel.kind === 'item' && sel.id === it.id;
     if (it.img) {
       M.box(it.x, e, it.y, it.w, .006, it.d, rot, isSel ? hex('#c0392b') : [.55, .55, .55]);
-      const c = Math.cos(rot), s = Math.sin(rot), Pt = (u, h) => [it.x + u * c, e + h, it.y + u * s], m = new Mesh(), nz = [-s, 0, c];
+      const c = Math.cos(rot), s = Math.sin(rot), Pt = (u, h) => [it.x + u * c, e + h, it.y + u * s], m = new Mesh(), nz = [-s, 0, c]; m.oy = base;
       m.quad(Pt(-it.w / 2, 0), Pt(it.w / 2, 0), Pt(it.w / 2, it.h), Pt(-it.w / 2, it.h), nz, [1, 1, 1, 1], [[0, 1], [1, 1], [1, 0], [0, 0]]);
       photos.push({img: it.img, m});
       continue;
     }
     for (const [u, v, y, su, sv, sy, col] of parts(it)) { const c = Math.cos(rot), s = Math.sin(rot); M.box(it.x + u * c - v * s, e + y, it.y + u * s + v * c, su, sy, sv, rot, isSel ? col.map((q, k) => k === 0 ? Math.min(1, q * .7 + .35) : q * .75) : col); }
   }
+  }
+  M.oy = G.oy = 0;
   for (const k of ['opaque', 'glass']) if (scene[k]) gl.deleteBuffer(scene[k].b);
   scene.photos.forEach(p => gl.deleteBuffer(p.buf.b));
   scene.opaque = M.upload(); scene.glass = G.upload(); scene.photos = photos.map(p => ({img: p.img, buf: p.m.upload()}));
@@ -823,7 +871,7 @@ function mat(e, t, fov, asp) {
 }
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], crossV = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
 function eyeTarget() {
-  if (walk) { const e = [cam.px, 1.62, cam.pz], d = [Math.cos(cam.wp) * Math.sin(cam.wy), Math.sin(cam.wp), -Math.cos(cam.wp) * Math.cos(cam.wy)]; return [e, [e[0] + d[0], e[1] + d[1], e[2] + d[2]]]; }
+  if (walk) { const e = [cam.px, floorBase(P.cur) + 1.62, cam.pz], d = [Math.cos(cam.wp) * Math.sin(cam.wy), Math.sin(cam.wp), -Math.cos(cam.wp) * Math.cos(cam.wy)]; return [e, [e[0] + d[0], e[1] + d[1], e[2] + d[2]]]; }
   const e = [cam.tx + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw), cam.ty + cam.dist * Math.sin(cam.pitch), cam.tz + cam.dist * Math.cos(cam.pitch) * Math.cos(cam.yaw)]; return [e, [cam.tx, cam.ty, cam.tz]];
 }
 let FOV = 62 * DEG;
@@ -845,7 +893,7 @@ function render3d() {
 function fit3() {
   const xs = P.rooms.flatMap(r => r.pts.map(p => p[0])), ys = P.rooms.flatMap(r => r.pts.map(p => p[1]));
   if (xs.length) { cam.tx = (Math.min(...xs) + Math.max(...xs)) / 2; cam.tz = (Math.min(...ys) + Math.max(...ys)) / 2; cam.dist = Math.max(6, Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * .85); }
-  cam.ty = 0; cam.yaw = -0.5; cam.pitch = 0.85; need3d = true;
+  cam.ty = P.floors ? floorBase(P.cur) : 0; cam.yaw = -0.5; cam.pitch = 0.85; need3d = true;
 }
 $('#fit3').onclick = () => { setWalk(false); fit3(); };
 function ray(sx, sy) {
@@ -857,7 +905,7 @@ function pickItem(R) {
   let best = null, bt = 1e9;
   for (const it of P.items) {
     const c = Math.cos(-it.rot * DEG), s = Math.sin(-it.rot * DEG), ox = R.o[0] - it.x, oz = R.o[2] - it.y;
-    const o = [ox * c - oz * s, R.o[1] - (it.elev || 0), ox * s + oz * c], d = [R.d[0] * c - R.d[2] * s, R.d[1], R.d[0] * s + R.d[2] * c];
+    const o = [ox * c - oz * s, R.o[1] - (it.elev || 0) - floorBase(P.cur), ox * s + oz * c], d = [R.d[0] * c - R.d[2] * s, R.d[1], R.d[0] * s + R.d[2] * c];
     const mn = [-it.w / 2, 0, -it.d / 2], mx = [it.w / 2, Math.max(it.h, .05), it.d / 2]; let t0 = 0, t1 = 1e9, ok = true;
     for (let k = 0; k < 3; k++) { if (Math.abs(d[k]) < 1e-9) { if (o[k] < mn[k] || o[k] > mx[k]) { ok = false; break; } continue; } let a = (mn[k] - o[k]) / d[k], b = (mx[k] - o[k]) / d[k]; if (a > b) [a, b] = [b, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) { ok = false; break; } }
     if (ok && t0 < bt && (it.type !== 'teppich' || !best)) { bt = t0; best = it; }
@@ -882,7 +930,7 @@ gc.addEventListener('pointerdown', e => {
   gc.setPointerCapture(e.pointerId); p3.set(e.pointerId, {x: e.offsetX, y: e.offsetY});
   if (p3.size === 2) { const [a, b] = [...p3.values()]; g3 = {kind: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, moved: true}; return; }
   g3 = {kind: 'look', sx: e.offsetX, sy: e.offsetY, moved: false};
-  if (!walk && sel && sel.kind === 'item') { const it = pickItem(ray(e.offsetX, e.offsetY)); if (it && it.id === sel.id) { const h = floorHit(ray(e.offsetX, e.offsetY), it.elev || 0); if (h) g3 = Object.assign(g3, {kind: 'drag', it, off: [it.x - h[0], it.y - h[1]]}); } }
+  if (!walk && sel && sel.kind === 'item') { const it = pickItem(ray(e.offsetX, e.offsetY)); if (it && it.id === sel.id) { const h = floorHit(ray(e.offsetX, e.offsetY), (it.elev || 0) + floorBase(P.cur)); if (h) g3 = Object.assign(g3, {kind: 'drag', it, off: [it.x - h[0], it.y - h[1]]}); } }
 });
 gc.addEventListener('pointermove', e => {
   const p = p3.get(e.pointerId); if (!p || !g3) return; const nx = e.offsetX, ny = e.offsetY; p3.set(e.pointerId, {x: nx, y: ny});
@@ -894,7 +942,7 @@ gc.addEventListener('pointermove', e => {
   }
   if (Math.hypot(nx - g3.sx, ny - g3.sy) > 6) g3.moved = true; if (!g3.moved) return;
   const dx = nx - p.x, dy = ny - p.y;
-  if (g3.kind === 'drag') { if (!g3.snapped) { snap(); g3.snapped = true; } const h = floorHit(ray(nx, ny), g3.it.elev || 0); if (h) { g3.it.x = snapV(h[0] + g3.off[0], .05); g3.it.y = snapV(h[1] + g3.off[1], .05); changed(); } return; }
+  if (g3.kind === 'drag') { if (!g3.snapped) { snap(); g3.snapped = true; } const h = floorHit(ray(nx, ny), (g3.it.elev || 0) + floorBase(P.cur)); if (h) { g3.it.x = snapV(h[0] + g3.off[0], .05); g3.it.y = snapV(h[1] + g3.off[1], .05); changed(); } return; }
   if (walk) { cam.wy += dx * .005; cam.wp = clamp(cam.wp - dy * .004, -1.2, 1.2); }
   else { cam.yaw -= dx * .007; cam.pitch = clamp(cam.pitch + dy * .006, .05, 1.5); }
   need3d = true;
@@ -939,7 +987,7 @@ $('#m2').onclick = () => setMode(false); $('#m3').onclick = () => setMode(true);
 /* ================= Möbel hinzufügen ================= */
 function catIcon(k) { const c = CAT[k]; const w = 36 * Math.min(1, c[1] / Math.max(c[1], c[2])), d = 24 * Math.min(1, c[2] / Math.max(c[1], c[2])); return `<svg viewBox="0 0 40 28"><rect x="${20 - w / 2}" y="${14 - d / 2}" width="${w}" height="${d}" rx="2" fill="${c[4]}" stroke="currentColor" stroke-width="1.2"/><line x1="${20 - w / 2}" y1="${14 + d / 2 - 1.5}" x2="${20 + w / 2}" y2="${14 + d / 2 - 1.5}" stroke="currentColor" stroke-width="2"/></svg>`; }
 $('#catGrid').innerHTML = Object.keys(CAT).map(k => `<button data-cat="${k}">${catIcon(k)}${CAT[k][0]}<small>${fmt(CAT[k][1] * 100, 0)}×${fmt(CAT[k][2] * 100, 0)} cm</small></button>`).join('');
-function placeAt() { if (mode3) { const R = ray(gc.clientWidth / 2, gc.clientHeight * .6), h = floorHit(R); if (h && !walk) return h; if (walk) return [cam.px + Math.sin(cam.wy) * 1.5, cam.pz - Math.cos(cam.wy) * 1.5]; } return [snapV(view.x, .05), snapV(view.y, .05)]; }
+function placeAt() { if (mode3) { const R = ray(gc.clientWidth / 2, gc.clientHeight * .6), h = floorHit(R, floorBase(P.cur)); if (h && !walk) return h; if (walk) return [cam.px + Math.sin(cam.wy) * 1.5, cam.pz - Math.cos(cam.wy) * 1.5]; } return [snapV(view.x, .05), snapV(view.y, .05)]; }
 function addItem(o) { snap(); const [x, y] = placeAt(); const it = Object.assign({id: uid(), x, y, rot: 0, elev: 0}, o); P.items.push(it); changed(); closeSheet('lib'); select({kind: 'item', id: it.id}); toast(it.name + ' platziert – zum Verschieben ziehen'); }
 $('#catGrid').onclick = e => { const b = e.target.closest('[data-cat]'); if (!b) return; const k = b.dataset.cat, c = CAT[k]; addItem({type: k, name: c[0], w: c[1], d: c[2], h: c[3], color: c[4], elev: ELEV[k] || 0}); };
 
@@ -1057,16 +1105,27 @@ function saveFile(name, mime, text) {
   if (A && A.saveFile) { toast(A.saveFile(name, mime, text)); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type: mime})); a.download = name; a.click();
 }
-$('#exp').onclick = () => saveFile('Raumwerk_Projekt.json', 'application/json', JSON.stringify(P));
-$('#imp').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const j = JSON.parse(t); if (!Array.isArray(j.rooms)) throw 0; snap(); P = sanitize(j); sel = null; changed(); fitPlan(); fit3(); closeSheets(); toast('Projekt geladen'); }).catch(() => toast('Datei nicht lesbar')); e.target.value = ''; };
-$('#demo').onclick = () => { snap(); P = demo(); sel = null; changed(); fitPlan(); fit3(); closeSheets(); };
-$('#clear').onclick = async () => { if (!await dialog('Leeres Projekt?', '<p class="hint">Alle Räume und Möbel werden entfernt. „Rückgängig“ holt sie zurück.</p>')) return; snap(); P = {v: 1, H: P.H, T: P.T, Te: P.Te, rooms: [], openings: [], items: [], images: {}}; sel = null; changed(); closeSheets(); toast('Tippe auf „Raum“, um zu beginnen'); };
+$('#exp').onclick = () => { syncFloor(); saveFile('Raumwerk_Projekt.json', 'application/json', JSON.stringify(P)); };
+$('#imp').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const j = JSON.parse(t); if (!Array.isArray(j.rooms) && !Array.isArray(j.floors)) throw 0; P = sanitize(j); undoStack.length = 0; renderFloors(); sel = null; changed(); fitPlan(); fit3(); closeSheets(); toast('Projekt geladen'); }).catch(() => toast('Datei nicht lesbar')); e.target.value = ''; };
+$('#demo').onclick = () => { snap(); P = sanitize(demo()); undoStack.length = 0; sel = null; changed(); fitPlan(); fit3(); closeSheets(); };
+$('#clear').onclick = async () => { if (!await dialog('Leeres Projekt?', '<p class="hint">Alle Räume und Möbel werden entfernt. „Rückgängig“ holt sie zurück.</p>')) return; P = sanitize({H: P.H, T: P.T, Te: P.Te, rooms: [], openings: [], items: []}); undoStack.length = 0; sel = null; renderFloors(); changed(); closeSheets(); toast('Tippe auf „Raum“, um zu beginnen'); };
+// Projekt: mehrere Geschosse. Das aktive Geschoss liegt zusätzlich direkt in P (rooms, openings, items, under, H, T, Te).
+function syncFloor() { if (!P.floors) return; const f = P.floors[P.cur]; for (const k of FKEYS) f[k] = P[k] === undefined ? null : P[k]; }
+function mirrorFloor() { const f = P.floors[P.cur]; for (const k of FKEYS) P[k] = f[k]; }
+function floorBase(i) { let b = 0; for (let j = 0; j < i; j++) b += (P.floors[j].H || 2.5) + 0.25; return b; }
 function sanitize(j) {
-  const n = v => Number.isFinite(+v) ? +v : 0, col = c => /^#[0-9a-f]{6}$/i.test(c) ? c : '#8d8f91';
   const images = {}; for (const [k, v] of Object.entries(j.images || {})) if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) images[String(k)] = v;
+  const src = Array.isArray(j.floors) && j.floors.length ? j.floors : [Object.assign({name: 'EG'}, j)];
+  const floors = src.map((f, i) => Object.assign({id: String(f.id || uid()), name: String(f.name || ['EG', 'OG', '2. OG', '3. OG'][i] || (i + '. OG')).slice(0, 20)}, sanitizeFloor(f, images)));
+  const Q = {v: 2, images, floors, cur: clamp(Math.round(+j.cur || 0), 0, floors.length - 1)};
+  const f = floors[Q.cur]; for (const k of FKEYS) Q[k] = f[k];
+  return Q;
+}
+function sanitizeFloor(j, images) {
+  const n = v => Number.isFinite(+v) ? +v : 0, col = c => /^#[0-9a-f]{6}$/i.test(c) ? c : '#8d8f91';
   const U = j.under, under = U && images[U.img] && n(U.mpp) > 0 ? {img: String(U.img), x: n(U.x), y: n(U.y), mpp: n(U.mpp), w: n(U.w), h: n(U.h), op: clamp(n(U.op), 0, 1), show: !!U.show} : null;
   const T0 = clamp(n(j.T) || .2, .05, .6);
-  return {v: 1, H: clamp(n(j.H) || 2.5, 2, 6), T: T0, Te: clamp(n(j.Te) || T0, .05, .8), images, under,
+  return {H: clamp(n(j.H) || 2.5, 2, 6), T: T0, Te: clamp(n(j.Te) || T0, .05, .8), under,
     rooms: (j.rooms || []).filter(r => Array.isArray(r.pts) && r.pts.length >= 3).map(r => ({id: String(r.id || uid()), name: String(r.name || 'Raum'), floor: col(r.floor), pts: r.pts.map(p => [n(p[0]), n(p[1])])})),
     openings: (j.openings || []).map(o => ({id: String(o.id || uid()), type: o.type === 'win' ? 'win' : 'door', x: n(o.x), y: n(o.y), w: n(o.w) || .9, h: n(o.h) || 2, sill: n(o.sill)})),
     items: (j.items || []).map(i => ({id: String(i.id || uid()), type: CAT[i.type] || i.type === 'foto' ? i.type : 'kommode', name: String(i.name || 'Möbel'), x: n(i.x), y: n(i.y), rot: n(i.rot), w: n(i.w) || .5, d: n(i.d) || .5, h: n(i.h) || .5, elev: n(i.elev), color: col(i.color), img: i.img && images[i.img] ? String(i.img) : undefined, link: typeof i.link === 'string' && /^https?:\/\//.test(i.link) ? i.link : ''}))};
@@ -1085,7 +1144,24 @@ function netPost(url, headers, body) {
 }
 const REC = {on: false, src: null, cv: null, w: 0, h: 0, gray: null, res: null, names: [], mpp: 0.025, blur: 'auto', opts: {sens: 0, fine: 1, gap: 1}, ai: null};
 const RCOL = ['#3d7cc9', '#2f9e66', '#d08a1e', '#8e4bc4', '#1aa3ad', '#c94b7b', '#6d8a2e', '#b4572f'];
-$$('.pickPlan').forEach(inp => inp.onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const r = new FileReader(); r.onload = () => startRecog(r.result); r.readAsDataURL(f); $('#dlg').style.display = 'none'; closeSheets(); });
+const recQueue = [];
+$$('.pickPlan').forEach(inp => inp.onchange = e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  $('#dlg').style.display = 'none'; closeSheets();
+  syncFloor(); const empty = !P.rooms.length;
+  files.forEach((f, i) => recQueue.push({file: f, target: i === 0 && empty ? P.cur : 'new', n: i + 1, of: files.length}));
+  nextRecog();
+});
+function nextRecog() {
+  const job = recQueue.shift(); if (!job) return;
+  REC.target = job.target; REC.job = job;
+  const r = new FileReader(); r.onload = () => startRecog(r.result); r.readAsDataURL(job.file);
+}
+function recTargetUI() {
+  const t = REC.target, opts = P.floors.map((f, i) => `<button class="btn${t === i ? ' pri' : ''}" data-tg="${i}">${esc(f.name)}</button>`).join('') + `<button class="btn${t === 'new' ? ' pri' : ''}" data-tg="new">Neues Geschoss${t === 'new' ? ': ' + esc(FNAMES[P.floors.length] || 'OG') : ''}</button>`;
+  $('#recTarget').innerHTML = opts; $$('#recTarget [data-tg]').forEach(b => b.onclick = () => { REC.target = b.dataset.tg === 'new' ? 'new' : +b.dataset.tg; recTargetUI(); });
+  $('#recJob').textContent = REC.job && REC.job.of > 1 ? `Bild ${REC.job.n} von ${REC.job.of}` : '';
+}
 function grayOf(c) { const d = c.getContext('2d', {willReadFrequently: true}).getImageData(0, 0, c.width, c.height).data, g = new Uint8Array(c.width * c.height); for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000; return g; }
 async function startRecog(dataUrl) {
   const im = new Image();
@@ -1131,6 +1207,7 @@ function recUI() {
   $$('#recRooms input').forEach(inp => inp.oninput = () => { const q = R.rooms[+inp.dataset.ri]; q.name = inp.value; REC.names[+inp.dataset.ri] = inp.value; drawRec(); });
   $('#recAIhint').textContent = REC.aiMsg || (aiKey() ? '' : 'Für die KI-Option trage unter ☰ → KI-Unterstützung deinen Anthropic-API-Schlüssel ein.');
   $$('#rec [data-blur]').forEach(btn => btn.classList.toggle('pri', btn.dataset.blur === REC.blur));
+  recTargetUI();
 }
 const recC = $('#recC'); let recView = null;
 function drawRec() {
@@ -1174,7 +1251,7 @@ $('#recW').onchange = e => { const b = recBox(), v = +e.target.value; if (b && v
 $('#recD').onchange = e => { const b = recBox(), v = +e.target.value; if (b && v > 0) { REC.mpp = v / (b[3] - b[1] + REC.res.T); REC.mppSet = true; recUI(); } };
 [['rS', 'sens'], ['rF', 'fine'], ['rG', 'gap']].forEach(([id, k]) => $('#' + id).oninput = e => { REC.opts[k] = +e.target.value; runRecog(false); });
 $$('#rec [data-blur]').forEach(b => b.onclick = () => { REC.blur = b.dataset.blur; runRecog(false); });
-$('#recNo').onclick = () => { $('#rec').classList.remove('on'); REC.on = false; };
+$('#recNo').onclick = () => { $('#rec').classList.remove('on'); REC.on = false; setTimeout(nextRecog, 100); };
 addEventListener('resize', () => { if (REC.on) drawRec(); });
 // KI: Claude liest Raumnamen und Maße; Geometrie bleibt aus der Bildanalyse
 const AI_PROMPT = `Du siehst einen Grundriss. Antworte ausschließlich mit JSON in genau diesem Format, ohne Erklärung:
@@ -1238,6 +1315,7 @@ async function recMeasAsk() {
 }
 function applyRecog(replace) {
   const R = REC.res, b = recBox(); if (!R || !b) { toast('Keine Räume zum Übernehmen'); return; }
+  if (REC.target === 'new') { addFloor(); replace = true; } else if (typeof REC.target === 'number' && REC.target !== P.cur) { switchFloor(REC.target); }
   const m = REC.mpp, r2 = v => Math.round(v * 100) / 100;
   let offX = 0, offY = 0;
   if (!replace && P.rooms.length) { offX = Math.max(...P.rooms.flatMap(r => r.pts.map(p => p[0]))) + 1; offY = Math.min(...P.rooms.flatMap(r => r.pts.map(p => p[1]))); }
@@ -1259,7 +1337,9 @@ function applyRecog(replace) {
     P.under = {img: id, x: offX - b[0] * m, y: offY - b[1] * m, mpp: m / k, w: c.width, h: c.height, op: .45, show: true};
   }
   $('#rec').classList.remove('on'); REC.on = false; sel = null; setMode(false); changed(); fitPlan(); fit3();
-  toast(`${R.rooms.length} Räume übernommen – Ecken und Türen kannst du jetzt noch korrigieren`);
+  renderFloors();
+  toast(`${P.floors[P.cur].name}: ${R.rooms.length} Räume übernommen – Ecken und Türen kannst du jetzt noch korrigieren`);
+  if (recQueue.length) setTimeout(nextRecog, 400);
 }
 $('#recOk').onclick = () => applyRecog(true);
 $('#recAdd').onclick = () => applyRecog(false);
@@ -1284,7 +1364,8 @@ $('#upd').onclick = () => checkUpdate(true);
 const setTb = () => document.documentElement.style.setProperty('--tb', $('#tools').offsetHeight + 'px'); setTb();
 addEventListener('resize', () => { setTb(); sizePlan(); drawPlan(); need3d = true; });
 (async () => {
-  const saved = await load(); if (saved) { try { P = sanitize(saved); } catch (e) { P = demo(); } }
+  const saved = await load(); if (saved) { try { P = sanitize(saved); } catch (e) { P = sanitize(demo()); } }
+  renderFloors();
   sizePlan(); fitPlan(); fit3(); setHint();
   if (!saved) save();
   handleShared();
