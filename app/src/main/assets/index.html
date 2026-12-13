@@ -238,7 +238,8 @@ const CAT = {
   haenge: ['Hängeschrank', 1.2, 0.35, 0.7, '#efeee9'], kuehl: ['Kühlschrank', 0.6, 0.65, 1.85, '#e4e4e2'], tv: ['TV-Board', 1.6, 0.4, 0.5, '#4a4c4f'],
   wanne: ['Badewanne', 1.7, 0.75, 0.6, '#f4f4f2'], dusche: ['Dusche', 0.9, 0.9, 2.0, '#f4f4f2'], wc: ['WC', 0.4, 0.65, 0.8, '#f4f4f2'],
   becken: ['Waschtisch', 0.6, 0.45, 0.85, '#f4f4f2'], teppich: ['Teppich', 2.0, 1.4, 0.01, '#c99a3a'], pflanze: ['Pflanze', 0.45, 0.45, 1.2, '#6f8f6a'],
-  lampe: ['Stehlampe', 0.35, 0.35, 1.6, '#4a4c4f']
+  lampe: ['Stehlampe', 0.35, 0.35, 1.6, '#4a4c4f'],
+  ofen: ['Holzofen', 0.55, 0.5, 1.1, '#3a3a3c'], kuecheL: ['Küche L-Form', 2.7, 1.8, 0.9, '#efeee9']
 };
 const ELEV = {haenge: 1.45};
 function demo() {
@@ -441,8 +442,9 @@ function drawPlan() {
     const ww = it.w * s, dd = it.d * s, im = it.img ? imgEl(it.img) : null;
     x.fillStyle = it.type === 'teppich' ? it.color + '99' : it.color; x.strokeStyle = dark ? '#ddd' : '#3a3834'; x.lineWidth = 1;
     if (im) { x.fillStyle = '#ffffffcc'; x.fillRect(-ww / 2, -dd / 2, ww, dd); const k = Math.min(ww / im.width, dd / im.height); x.drawImage(im, -im.width * k / 2, -im.height * k / 2, im.width * k, im.height * k); }
+    else if (it.type === 'kuecheL') { const t = .6 * s, sd = it.mirror ? -1 : 1, Lp = [[-ww / 2, -dd / 2], [ww / 2, -dd / 2], [ww / 2, -dd / 2 + t], [-ww / 2 + t, -dd / 2 + t], [-ww / 2 + t, dd / 2], [-ww / 2, dd / 2]].map(p => [p[0] * sd, p[1]]); x.beginPath(); Lp.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.fill(); x.stroke(); }
     else x.fillRect(-ww / 2, -dd / 2, ww, dd);
-    x.strokeRect(-ww / 2, -dd / 2, ww, dd);
+    if (it.type !== 'kuecheL') x.strokeRect(-ww / 2, -dd / 2, ww, dd);
     x.beginPath(); x.moveTo(-ww / 2, dd / 2 - 2); x.lineTo(ww / 2, dd / 2 - 2); x.lineWidth = 3; x.strokeStyle = dark ? '#fff8' : '#0006'; x.stroke(); // Vorderkante
     if (!im && it.type !== 'teppich') { x.rotate(-it.rot * DEG); const ca = Math.abs(Math.cos(it.rot * DEG)), sa = Math.abs(Math.sin(it.rot * DEG)), ext = ca * ww + sa * dd, ey = sa * ww + ca * dd;
       x.font = '11px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; let t = it.name; while (t.length > 3 && x.measureText(t).width > ext - 6) t = t.slice(0, -2) + '…';
@@ -747,7 +749,8 @@ function tidyFloor() {
 const FNAMES = ['EG', 'OG', '2. OG', '3. OG', '4. OG'];
 function renderFloors() {
   const el = $('#floors'); if (!P.floors) return;
-  el.innerHTML = P.floors.map((f, i) => `<button data-fl="${i}" class="${i === P.cur ? 'on' : ''}">${esc(f.name)}</button>`).join('') + '<button data-fl="add" aria-label="Geschoss hinzufügen">＋ Geschoss</button>';
+  requestAnimationFrame(() => { $('#hint').style.top = (el.offsetHeight + 18) + 'px'; });
+  el.innerHTML = P.floors.map((f, i) => `<button data-fl="${i}" class="${i === P.cur ? 'on' : ''}">${esc(f.name)}</button>`).join('') + (P.cur > 0 ? `<button data-fl="align" style="border-color:var(--acc);color:var(--acc)">⇲ Über ${esc(P.floors[P.cur - 1].name)} ausrichten</button>` : '') + '<button data-fl="add" aria-label="Geschoss hinzufügen">＋ Geschoss</button>';
 }
 function switchFloor(i) {
   if (i === P.cur) return;
@@ -777,6 +780,7 @@ let floorAct = null;
 document.addEventListener('click', e => { if (e.target.id === 'fMove' || e.target.id === 'fAlign') { floorAct = e.target.id === 'fMove' ? 'move' : 'align'; $('#dlgYes').click(); } });
 $('#floors').onclick = async e => {
   const b = e.target.closest('[data-fl]'); if (!b) return;
+  if (b.dataset.fl === 'align') { if (mode3) setMode(false); setTool('fmove'); return; }
   if (b.dataset.fl === 'add') { addFloor(); toast(P.floors[P.cur].name + ' angelegt – zeichne Räume oder importiere einen Grundriss (☰)'); return; }
   const i = +b.dataset.fl;
   if (i !== P.cur) { switchFloor(i); return; }
@@ -807,7 +811,9 @@ async function calibAsk() {
   changed(); fitPlan(); fit3(); toast(`Maßstab angepasst (× ${fmt(k, 3)})`);
 }
 const HINTS = {roof: 'Dachschräge: Tippe Anfang und Ende der Linie (z. B. entlang der Außenwand, an der das Dach am niedrigsten ist).', fmove: 'Ziehe das ganze Geschoss an seinen Platz – Ecken rasten am Geschoss darunter ein. Hier tippen, wenn fertig.', sel: '', calib: 'Tippe Anfang und Ende einer Strecke, deren Länge du kennst – z. B. eine Maßkette im Vorlage-Bild oder eine Raumwand.', draw: 'Tippe die Ecken des Raums. Ersten Punkt antippen zum Schließen.', door: 'Tippe auf eine Wand, um eine Tür einzusetzen.', win: 'Tippe auf eine Wand, um ein Fenster einzusetzen.'};
-function setHint(t) { $('#hintTxt').textContent = t != null ? t : (tool === 'draw' && drawPts.length >= 3 ? 'Ersten Punkt antippen oder hier fertigstellen.' : HINTS[tool] || ''); }
+function setHint(t) {
+  if (t == null && tool === 'fmove') { $('#hintTxt').innerHTML = `<b>${esc(P.floors[P.cur].name)}</b> mit dem Finger über ${esc(P.floors[P.cur - 1] ? P.floors[P.cur - 1].name : '')} schieben (grau) – Ecken rasten ein.<span style="display:flex;gap:6px;margin-top:6px"><button class="btn" id="fmAuto" style="min-height:38px;padding:6px 10px">Automatisch ausrichten</button><button class="btn pri" id="fmDone" style="min-height:38px;padding:6px 14px">Fertig</button></span>`; return; }
+  $('#hintTxt').textContent = t != null ? t : (tool === 'draw' && drawPts.length >= 3 ? 'Ersten Punkt antippen oder hier fertigstellen.' : HINTS[tool] || ''); }
 function setTool(t) {
   if (t === 'lib') { openSheet('lib'); return; }
   if (t === 'rect') { newRoomDialog(); return; }
@@ -816,7 +822,11 @@ function setTool(t) {
   $$('#tools button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); setHint(); drawPlan();
 }
 $$('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.t));
-$('#hintTxt').addEventListener('click', () => { if (tool === 'draw' && drawPts.length >= 3) finishDraw(); if (tool === 'fmove') { setTool('sel'); toast('Geschoss ausgerichtet'); } });
+$('#hintTxt').addEventListener('click', e => {
+  if (tool === 'draw' && drawPts.length >= 3) finishDraw();
+  if (tool === 'fmove' && e.target.id === 'fmAuto') { snap(); if (alignFloorAuto()) { changed(); toast('An der äußeren Ecke ausgerichtet'); } else toast('Im Geschoss darunter gibt es noch keine Räume'); }
+  if (tool === 'fmove' && e.target.id === 'fmDone') { setTool('sel'); toast('Geschoss ausgerichtet'); }
+});
 function moveFloor(dx, dy) {
   P.rooms.forEach(r => r.pts.forEach(p => { p[0] += dx; p[1] += dy; }));
   P.openings.forEach(o => { o.x += dx; o.y += dy; }); P.items.forEach(i => { i.x += dx; i.y += dy; });
@@ -869,7 +879,7 @@ function updateProps(open) {
     <div class="row"><button class="btn" data-rot="-90">↺ 90°</button><button class="btn" data-rot="-15">↺ 15°</button><button class="btn" data-rot="15">↻ 15°</button><button class="btn" data-rot="90">↻ 90°</button></div>
     ${it.img ? '<p class="hint">Foto-Möbel: im 3D als freigestelltes Bild in Originalgröße. Breite und Höhe sollten zum Produkt passen.</p>' : `<h3>Farbe</h3><div class="sw">${COLORS.map(c => `<button aria-label="Farbe" data-col="${c}" class="${c === it.color ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>`}
     ${it.link ? `<p class="hint">Quelle: <a href="#" id="pLink">${esc(it.link.replace(/^https?:\/\//, '').slice(0, 50))}</a></p>` : ''}
-    <div class="row"><button class="btn" id="pDup">Duplizieren</button><button class="btn red" id="pDel">Löschen</button></div>`;
+    <div class="row">${it.type === 'kuecheL' ? '<button class="btn" id="pMir">Spiegeln</button>' : ''}<button class="btn" id="pDup">Duplizieren</button><button class="btn red" id="pDel">Löschen</button></div>`;
   }
   const keepFocus = document.activeElement && B.contains(document.activeElement) ? document.activeElement.id : null;
   if (!open && keepFocus) { refreshPropValues(); return; }
@@ -901,6 +911,7 @@ function bindProps() {
     B.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => { snap(); o.rot = ((o.rot + +b.dataset.rot) % 360 + 360) % 360; changed(); updateProps(); });
     B.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { snap(); o.color = b.dataset.col; changed(); updateProps(); });
     const l = $('#pLink'); if (l) l.onclick = e => { e.preventDefault(); openUrl(o.link); };
+    if ($('#pMir')) $('#pMir').onclick = () => { snap(); o.mirror = !o.mirror; changed(); };
     $('#pDup').onclick = () => { snap(); const c = Object.assign({}, o, {id: uid(), x: o.x + .3, y: o.y + .3}); P.items.push(c); changed(); select({kind: 'item', id: c.id}); };
     $('#pDel').onclick = () => { snap(); P.items = P.items.filter(q => q !== o); select(null); changed(); };
   }
@@ -1011,6 +1022,17 @@ function parts(it) {
     case 'teppich': add(0, 0, 0, w, d, Math.max(.008, h), c); break;
     case 'pflanze': add(0, 0, 0, w * .6, d * .6, h * .3, hex('#a46a4a')); for (let i = 0; i < 4; i++) add(Math.sin(i * 1.7) * w * .15, Math.cos(i * 1.7) * d * .15, h * .3 + i * h * .14, w * (.95 - i * .18), d * (.95 - i * .18), h * .2, i % 2 ? c : c.map(v => v * .8)); break;
     case 'lampe': add(0, 0, 0, w * .7, d * .7, .03, metal); add(0, 0, .03, .03, .03, h - .35, metal); add(0, 0, h - .35, w, d, .32, hex('#f4ecd8')); break;
+    case 'ofen': { // Kaminofen mit Sichtscheibe, Ofenrohr bis zur Decke
+      const dark = hex('#2a2a2c'), glass = hex('#e0782a');
+      add(0, 0, 0, w, d, .06, dark); add(0, 0, .06, w * .94, d * .94, h - .06, c); add(0, d * .47, h * .35, w * .6, .02, h * .4, glass);
+      add(0, d * .47 + .01, h * .3, w * .7, .03, .04, dark); add(0, 0, h, w * .96, d * .96, .03, dark);
+      add(0, -d * .1, h + .03, .15, .15, Math.max(.2, (P.H || 2.5) - h - .03), dark); break; }
+    case 'kuecheL': { // L-Küche: Zeile an der Rückwand + Schenkel an der linken Seite (gespiegelt: rechts)
+      const sd = it.mirror ? -1 : 1, t = .6, top = hex('#3d3b39');
+      const run = (u, v, su, sv, front) => { add(u, v, .1, su, sv, h - .1, c); add(u, v, 0, su - .04, sv - .04, .1, dk); add(u, v, h, su + .02, sv + .02, .04, top);
+        const n = Math.max(1, Math.round((front === 'v' ? su : sv) / .6)); for (let i = 0; i < n; i++) { if (front === 'v') add(u - su / 2 + su / n * (i + .5), v + sv / 2 + .005, .11, su / n - .01, .01, h - .12, lt); else add(u + sd * (su / 2 + .005), v - sv / 2 + sv / n * (i + .5), .11, .01, sv / n - .01, h - .12, lt); } };
+      run(0, -d / 2 + t / 2, w, t, 'v'); run(sd * (-w / 2 + t / 2), t / 2, t, d - t, 's');
+      add(sd * (w / 4), -d / 2 + t / 2, h + .04, .5, .4, .01, steel); add(sd * (-w / 2 + t / 2), d / 4, h + .04, .5, .55, .01, hex('#222')); break; }
     default: add(0, 0, 0, w, d, h, c);
   }
   return B;
@@ -1355,7 +1377,7 @@ function sanitizeFloor(j, images) {
   return {H: clamp(n(j.H) || 2.5, 2, 6), T: T0, Te: clamp(n(j.Te) || T0, .05, .8), under, roofs,
     rooms: (j.rooms || []).filter(r => Array.isArray(r.pts) && r.pts.length >= 3).map(r => ({id: String(r.id || uid()), name: String(r.name || 'Raum'), floor: col(r.floor), pts: r.pts.map(p => [n(p[0]), n(p[1])])})),
     openings: (j.openings || []).map(o => ({id: String(o.id || uid()), type: o.type === 'win' ? 'win' : 'door', x: n(o.x), y: n(o.y), w: n(o.w) || .9, h: n(o.h) || 2, sill: n(o.sill), pass: !!o.pass})),
-    items: (j.items || []).map(i => ({id: String(i.id || uid()), type: CAT[i.type] || i.type === 'foto' ? i.type : 'kommode', name: String(i.name || 'Möbel'), x: n(i.x), y: n(i.y), rot: n(i.rot), w: n(i.w) || .5, d: n(i.d) || .5, h: n(i.h) || .5, elev: n(i.elev), color: col(i.color), img: i.img && images[i.img] ? String(i.img) : undefined, link: typeof i.link === 'string' && /^https?:\/\//.test(i.link) ? i.link : ''}))};
+    items: (j.items || []).map(i => ({id: String(i.id || uid()), type: CAT[i.type] || i.type === 'foto' ? i.type : 'kommode', name: String(i.name || 'Möbel'), x: n(i.x), y: n(i.y), rot: n(i.rot), w: n(i.w) || .5, d: n(i.d) || .5, h: n(i.h) || .5, elev: n(i.elev), color: col(i.color), mirror: !!i.mirror, img: i.img && images[i.img] ? String(i.img) : undefined, link: typeof i.link === 'string' && /^https?:\/\//.test(i.link) ? i.link : ''}))};
 }
 
 /* ================= Grundriss aus Bild ================= */
