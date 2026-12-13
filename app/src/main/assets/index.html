@@ -152,7 +152,8 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
   <h2>Haus &amp; Projekt <button class="btn x" data-close>Schließen</button></h2>
   <div class="f2">
     <div><label for="sH">Raumhöhe (m)</label><input type="number" id="sH" step="0.05" min="2" max="6" inputmode="decimal"></div>
-    <div><label for="sT">Wandstärke (cm)</label><input type="number" id="sT" step="1" min="5" max="60" inputmode="numeric"></div>
+    <div><label for="sTe">Außenwand (cm)</label><input type="number" id="sTe" step="1" min="5" max="80" inputmode="numeric"></div>
+    <div><label for="sT">Innenwand (cm)</label><input type="number" id="sT" step="1" min="5" max="60" inputmode="numeric"></div>
   </div>
   <p class="hint" id="sum"></p>
   <h3>Grundriss aus Bild</h3>
@@ -177,8 +178,8 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
   <div id="recStage"><canvas id="recC"></canvas><div class="busy" id="recBusy">Erkenne Wände und Räume …</div></div>
   <div id="recPanel">
     <p class="hint" id="recInfo" style="margin-top:0"></p>
-    <div class="f2"><div><label for="recW">Gesamtbreite (m)</label><input type="number" id="recW" step="0.01" inputmode="decimal"></div><div><label for="recD">Gesamttiefe (m)</label><input type="number" id="recD" step="0.01" inputmode="decimal"></div></div>
-    <p class="hint">Außenmaß des Gebäudes (von Wandmitte zu Wandmitte), steht meist an der Maßkette. Der Rest wird daraus berechnet.</p>
+    <div class="f2"><div><label for="recW">Außenbreite (m)</label><input type="number" id="recW" step="0.01" inputmode="decimal"></div><div><label for="recD">Außentiefe (m)</label><input type="number" id="recD" step="0.01" inputmode="decimal"></div></div>
+    <p class="hint">Außenmaß des Gebäudes wie an der äußeren Maßkette (z. B. 7,28 m). Alles andere wird daraus berechnet; Räume werden mit lichten Innenmaßen angezeigt.</p>
     <div class="row"><button class="btn" id="recAI">Mit KI Namen &amp; Maße lesen</button></div>
     <p class="hint" id="recAIhint"></p>
     <h3 style="font-size:15px;margin:14px 0 4px;color:var(--mute)">Räume</h3>
@@ -236,7 +237,7 @@ function demo() {
   const R = (name, pts, floor) => ({id: uid(), name, pts, floor});
   const O = (type, x, y, w, h, sill) => ({id: uid(), type, x, y, w, h, sill});
   const I = (type, x, y, rot, extra) => { const c = CAT[type]; return Object.assign({id: uid(), type, name: c[0], x, y, rot, w: c[1], d: c[2], h: c[3], color: c[4], elev: ELEV[type] || 0}, extra || {}); };
-  return {v: 1, H: 2.5, T: 0.2, images: {},
+  return {v: 1, H: 2.5, T: 0.15, Te: 0.3, images: {},
     rooms: [R('Wohnen', [[0, 0], [5.5, 0], [5.5, 4.5], [0, 4.5]], '#d9bf93'), R('Küche', [[5.5, 0], [8.5, 0], [8.5, 3], [5.5, 3]], '#cfcdc6'),
       R('Flur', [[5.5, 3], [8.5, 3], [8.5, 4.5], [5.5, 4.5]], '#b4875a'), R('Schlafen', [[0, 4.5], [4, 4.5], [4, 8], [0, 8]], '#d6cab4'),
       R('Bad', [[4, 4.5], [6.5, 4.5], [6.5, 8], [4, 8]], '#ecebe5')],
@@ -276,7 +277,7 @@ function save() {
 }
 let P = demo();
 const undoStack = [];
-function snap() { undoStack.push(JSON.stringify({rooms: P.rooms, openings: P.openings, items: P.items, H: P.H, T: P.T})); if (undoStack.length > 60) undoStack.shift(); }
+function snap() { undoStack.push(JSON.stringify({rooms: P.rooms, openings: P.openings, items: P.items, H: P.H, T: P.T, Te: P.Te})); if (undoStack.length > 60) undoStack.shift(); }
 $('#undo').onclick = () => {
   const s = undoStack.pop(); if (!s) { toast('Nichts zum Rückgängigmachen'); return; }
   Object.assign(P, JSON.parse(s)); sel = null; closeSheets(); changed();
@@ -301,11 +302,30 @@ function wallSegs() {
       const a = [x1 + ts[i] * dx, y1 + ts[i] * dy], b = [x1 + ts[i + 1] * dx, y1 + ts[i + 1] * dy];
       const k1 = a.map(v => v.toFixed(3)).join(','), k2 = b.map(v => v.toFixed(3)).join(',');
       const key = k1 < k2 ? k1 + '|' + k2 : k2 + '|' + k1;
-      if (!out.has(key)) out.set(key, [a[0], a[1], b[0], b[1]]);
+      if (!out.has(key)) out.set(key, Object.assign([a[0], a[1], b[0], b[1]], {n: 0})); out.get(key).n++;
     }
   }
-  return [...out.values()];
+  const Te = P.Te || P.T;
+  return [...out.values()].map(sg => { sg.t = sg.n >= 2 ? P.T : Te; sg.ext = sg.n < 2; return sg; });
 }
+// Lichte Maße: Raumumriss um die halbe Wandstärke (innen bzw. außen) nach innen versetzt
+function innerPts(r) {
+  const pts = r.pts, n = pts.length, ccw = area(pts) > 0, Te = P.Te || P.T, lines = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+    let nx = -dy / L, ny = dx / L; if (!ccw) { nx = -nx; ny = -ny; } // nach innen
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if (!inPoly(mx + nx * .01, my + ny * .01, pts)) { nx = -nx; ny = -ny; }
+    const shared = P.rooms.some(q => q !== r && inPoly(mx - nx * .03, my - ny * .03, q.pts)), t = (shared ? P.T : Te) / 2;
+    lines.push({p: [a[0] + nx * t, a[1] + ny * t], d: [dx / L, dy / L]});
+  }
+  return lines.map((B, i) => {
+    const A = lines[(i + n - 1) % n], den = A.d[0] * B.d[1] - A.d[1] * B.d[0];
+    if (Math.abs(den) < 1e-9) return B.p;
+    const t = ((B.p[0] - A.p[0]) * B.d[1] - (B.p[1] - A.p[1]) * B.d[0]) / den; return [A.p[0] + A.d[0] * t, A.p[1] + A.d[1] * t];
+  });
+}
+const innerArea = r => Math.abs(area(innerPts(r)));
 function projSeg(px, py, s) { // -> {t (0..1), d (Abstand), L, x, y}
   const [x1, y1, x2, y2] = s, dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy);
   const t = clamp(((px - x1) * dx + (py - y1) * dy) / (L * L), 0, 1), x = x1 + t * dx, y = y1 + t * dy;
@@ -393,9 +413,10 @@ function drawPlan() {
     x.restore();
   }
   // Wände
-  const segs = wallSegs(), T = P.T * s;
+  const segs = wallSegs();
   x.lineCap = 'square';
   for (const sg of segs) {
+    const T = sg.t * s;
     const [a, b] = W2S(sg[0], sg[1]), [c, d] = W2S(sg[2], sg[3]); x.strokeStyle = css('--wall'); x.lineWidth = Math.max(3, T); x.beginPath(); x.moveTo(a, b); x.lineTo(c, d); x.stroke();
     const L = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]), ux = (sg[2] - sg[0]) / L, uy = (sg[3] - sg[1]) / L;
     for (const op of openingsOn(sg)) {
@@ -414,7 +435,7 @@ function drawPlan() {
     const c = r.pts.reduce((a, p) => [a[0] + p[0] / r.pts.length, a[1] + p[1] / r.pts.length], [0, 0]), [a, b] = W2S(c[0], c[1]);
     x.font = '600 13px system-ui'; const tw = Math.max(x.measureText(r.name).width, 50) + 12; x.fillStyle = dark ? '#000a' : '#fffc'; x.beginPath(); x.roundRect ? x.roundRect(a - tw / 2, b - 18, tw, 34, 8) : x.rect(a - tw / 2, b - 18, tw, 34); x.fill();
     x.fillStyle = dark ? '#eee' : '#22201d'; x.fillText(r.name, a, b - 8);
-    x.font = '12px system-ui'; x.fillStyle = dark ? '#bbb' : '#6f6a62'; x.fillText(fmt(Math.abs(area(r.pts)), 1) + ' m²', a, b + 8);
+    x.font = '12px system-ui'; x.fillStyle = dark ? '#bbb' : '#6f6a62'; x.fillText(fmt(innerArea(r), 1) + ' m²', a, b + 8);
   }
   // Auswahl
   const acc = css('--acc');
@@ -422,10 +443,12 @@ function drawPlan() {
     const r = P.rooms.find(q => q.id === sel.id);
     if (r) {
       x.strokeStyle = acc; x.lineWidth = 2; x.setLineDash([6, 4]); x.beginPath(); r.pts.forEach((p, i) => { const [a, b] = W2S(p[0], p[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }); x.closePath(); x.stroke(); x.setLineDash([]);
+      const ip = innerPts(r);
+      x.strokeStyle = acc; x.lineWidth = 1; x.setLineDash([2, 3]); x.beginPath(); ip.forEach((p, i) => { const [a, b] = W2S(p[0], p[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }); x.closePath(); x.stroke(); x.setLineDash([]);
       r.pts.forEach((p, i) => {
-        const q = r.pts[(i + 1) % r.pts.length], [a, b] = W2S(p[0], p[1]), [c, d] = W2S((p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+        const p2 = ip[i], q2 = ip[(i + 1) % ip.length], [a, b] = W2S(p[0], p[1]), [c, d] = W2S((p2[0] + q2[0]) / 2, (p2[1] + q2[1]) / 2);
         x.fillStyle = '#fff'; x.strokeStyle = acc; x.lineWidth = 2; x.beginPath(); x.arc(a, b, 9, 0, 7); x.fill(); x.stroke();
-        const t = fmt(Math.hypot(q[0] - p[0], q[1] - p[1])) + ' m'; x.font = '600 12px system-ui'; const tw = x.measureText(t).width + 10;
+        const t = fmt(Math.hypot(q2[0] - p2[0], q2[1] - p2[1])) + ' m'; x.font = '600 12px system-ui'; const tw = x.measureText(t).width + 10;
         x.fillStyle = acc; x.fillRect(c - tw / 2, d - 10, tw, 20); x.fillStyle = '#fff'; x.fillText(t, c, d + 1);
       });
     }
@@ -553,9 +576,9 @@ function setTool(t) {
 $$('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.t));
 $('#hintTxt').addEventListener('click', () => { if (tool === 'draw' && drawPts.length >= 3) finishDraw(); });
 async function newRoomDialog() {
-  const v = await dialog('Neuer Raum', `<div class="f"><div style="grid-column:span 3"><label>Name</label><input type="text" id="dN" value="Raum ${P.rooms.length + 1}"></div><div><label>Breite (m)</label><input type="number" id="dW" value="4" step="0.05" inputmode="decimal"></div><div><label>Länge (m)</label><input type="number" id="dL" value="3.5" step="0.05" inputmode="decimal"></div></div><p class="hint">Der Raum wird rechts an die bestehenden Räume angesetzt – danach kannst du ihn verschieben und die Ecken ziehen.</p><label class="btn file" style="margin-top:10px;width:100%;justify-content:center">… oder ganzen Grundriss aus Bild erkennen<input type="file" accept="image/*" class="pickPlan"></label>`);
+  const v = await dialog('Neuer Raum', `<div class="f"><div style="grid-column:span 3"><label>Name</label><input type="text" id="dN" value="Raum ${P.rooms.length + 1}"></div><div><label>Breite innen (m)</label><input type="number" id="dW" value="4" step="0.05" inputmode="decimal"></div><div><label>Länge innen (m)</label><input type="number" id="dL" value="3.5" step="0.05" inputmode="decimal"></div></div><p class="hint">Der Raum wird rechts an die bestehenden Räume angesetzt – danach kannst du ihn verschieben und die Ecken ziehen.</p><label class="btn file" style="margin-top:10px;width:100%;justify-content:center">… oder ganzen Grundriss aus Bild erkennen<input type="file" accept="image/*" class="pickPlan"></label>`);
   if (!v) return;
-  const w = clamp(+$('#dW').value || 4, 0.5, 50), l = clamp(+$('#dL').value || 3.5, 0.5, 50);
+  const Te = P.Te || P.T, w = clamp(+$('#dW').value || 4, 0.5, 50) + (P.rooms.length ? (P.T + Te) / 2 : Te), l = clamp(+$('#dL').value || 3.5, 0.5, 50) + Te;
   let x0 = 0, y0 = 0; if (P.rooms.length) { x0 = Math.max(...P.rooms.flatMap(r => r.pts.map(p => p[0]))); y0 = Math.min(...P.rooms.flatMap(r => r.pts.map(p => p[1]))); }
   snap(); const r = {id: uid(), name: $('#dN').value.trim() || 'Raum', pts: [[x0, y0], [x0 + w, y0], [x0 + w, y0 + l], [x0, y0 + l]], floor: FLOORS[(P.rooms.length) % FLOORS.length][0]};
   P.rooms.push(r); changed(); select({kind: 'room', id: r.id}); fitPlan();
@@ -571,9 +594,9 @@ function updateProps(open) {
   if (sel.kind === 'room') {
     const r = P.rooms.find(q => q.id === sel.id); if (!r) { sel = null; closeSheet('props'); return; }
     const rect = r.pts.length === 4 && r.pts.every((p, i) => { const q = r.pts[(i + 1) % 4]; return Math.abs(p[0] - q[0]) < 1e-6 || Math.abs(p[1] - q[1]) < 1e-6; });
-    const xs = r.pts.map(p => p[0]), ys = r.pts.map(p => p[1]);
+    const ipx = innerPts(r), xs = ipx.map(p => p[0]), ys = ipx.map(p => p[1]);
     h = `<h2>Raum <button class="btn x" data-close>Fertig</button></h2><div class="f"><div style="grid-column:span ${rect ? 1 : 3}"><label>Name</label><input type="text" id="pN" value="${esc(r.name)}"></div>${rect ? num('pW', 'Breite', Math.max(...xs) - Math.min(...xs), 0.05, 'm') + num('pL', 'Länge', Math.max(...ys) - Math.min(...ys), 0.05, 'm') : ''}</div>
-    <p class="hint">${fmt(Math.abs(area(r.pts)), 2)} m² · ${r.pts.length} Ecken – Ecken im Plan ziehen, Raum zum Verschieben antippen und ziehen.</p>
+    <p class="hint">Lichte Maße (Innenmaß von Wand zu Wand): ${fmt(innerArea(r), 2)} m² · ${r.pts.length} Ecken. Ecken im Plan ziehen, Raum zum Verschieben antippen und ziehen.</p>
     <h3>Boden</h3><div class="sw">${FLOORS.map(([c, n]) => `<button aria-label="${n}" title="${n}" data-floor="${c}" class="${c === r.floor ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
     <div class="row"><button class="btn" id="pIn">Im 3D betreten</button><button class="btn red" id="pDel">Raum löschen</button></div>`;
   } else if (sel.kind === 'op') {
@@ -602,9 +625,9 @@ function bindProps() {
   const on = (id, f) => { const el = $('#' + id); if (el) el.onchange = () => { snap(); f(el.value); changed(); }; };
   on('pN', v => { o.name = v.trim() || o.name; });
   if (sel.kind === 'room') {
-    const xs = () => o.pts.map(p => p[0]), ys = () => o.pts.map(p => p[1]);
-    on('pW', v => { const x0 = Math.min(...xs()), x1 = Math.max(...xs()), w = clamp(+v, .3, 60); o.pts.forEach(p => { if (Math.abs(p[0] - x1) < 1e-6) p[0] = x0 + w; }); });
-    on('pL', v => { const y0 = Math.min(...ys()), y1 = Math.max(...ys()), l = clamp(+v, .3, 60); o.pts.forEach(p => { if (Math.abs(p[1] - y1) < 1e-6) p[1] = y0 + l; }); });
+    const ib = () => { const ip = innerPts(o); return [Math.min(...ip.map(p => p[0])), Math.max(...ip.map(p => p[0])), Math.min(...ip.map(p => p[1])), Math.max(...ip.map(p => p[1]))]; };
+    on('pW', v => { const b = ib(), d = clamp(+v, .3, 60) - (b[1] - b[0]), x1 = Math.max(...o.pts.map(p => p[0])); o.pts.forEach(p => { if (Math.abs(p[0] - x1) < 1e-6) p[0] += d; }); });
+    on('pL', v => { const b = ib(), d = clamp(+v, .3, 60) - (b[3] - b[2]), y1 = Math.max(...o.pts.map(p => p[1])); o.pts.forEach(p => { if (Math.abs(p[1] - y1) < 1e-6) p[1] += d; }); });
     B.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => { snap(); o.floor = b.dataset.floor; changed(); updateProps(); });
     $('#pIn').onclick = () => { const c = o.pts.reduce((a, p) => [a[0] + p[0] / o.pts.length, a[1] + p[1] / o.pts.length], [0, 0]); select(null); setMode(true); setWalk(true, c); };
     $('#pDel').onclick = () => { snap(); P.rooms = P.rooms.filter(q => q !== o); select(null); changed(); };
@@ -720,13 +743,13 @@ function parts(it) {
 }
 function buildScene() {
   if (!gl) return;
-  const M = new Mesh(), G = new Mesh(), H = P.H, T = P.T, wallC = hex('#f1eee8'), topC = hex('#55524d');
+  const M = new Mesh(), G = new Mesh(), H = P.H, wallC = hex('#f1eee8'), topC = hex('#55524d');
   const xs = P.rooms.flatMap(r => r.pts.map(p => p[0])), ys = P.rooms.flatMap(r => r.pts.map(p => p[1]));
   const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : 0, cz = ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0, R = 80;
   M.quad([cx - R, -.02, cz - R], [cx - R, -.02, cz + R], [cx + R, -.02, cz + R], [cx + R, -.02, cz - R], [0, 1, 0], hex('#c9cfc1'));
   for (const r of P.rooms) for (const t of triangulate(r.pts)) { const [a, b, c] = t, f = hex(r.floor); let tri = [[a[0], .004, a[1]], [b[0], .004, b[1]], [c[0], .004, c[1]]]; const n1 = [b[0] - a[0], b[1] - a[1]], n2 = [c[0] - a[0], c[1] - a[1]]; if (n1[0] * n2[1] - n1[1] * n2[0] < 0) tri = [tri[0], tri[2], tri[1]]; M.tri(tri[0], tri[2], tri[1], [0, 1, 0], f); }
   wallSegs().forEach((sg, i) => {
-    const L = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]), ux = (sg[2] - sg[0]) / L, uy = (sg[3] - sg[1]) / L, rot = Math.atan2(uy, ux), Hh = H + (i % 7) * .0007;
+    const T = sg.t, L = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]), ux = (sg[2] - sg[0]) / L, uy = (sg[3] - sg[1]) / L, rot = Math.atan2(uy, ux), Hh = H + (i % 7) * .0007;
     const piece = (a, b, y0, y1, col, g) => { const m = (a + b) / 2; (g || M).box(sg[0] + ux * m, y0, sg[1] + uy * m, b - a, y1 - y0, T, rot, col, y1 >= Hh - .001 ? topC : col); };
     let pos = -T / 2; const ops = openingsOn(sg);
     for (const op of ops) {
@@ -815,7 +838,7 @@ function pickItem(R) {
 const floorHit = (R, y = 0) => { if (Math.abs(R.d[1]) < 1e-6) return null; const t = (y - R.o[1]) / R.d[1]; return t > 0 ? [R.o[0] + R.d[0] * t, R.o[2] + R.d[2] * t] : null; };
 // Laufen: Kollision mit Wänden (Türen sind frei)
 function blocked(x, z) {
-  for (const sg of wallSegs()) { const p = projSeg(x, z, sg); if (p.d > P.T / 2 + .22) continue; const along = p.t * p.L; if (openingsOn(sg).some(op => op.o.type === 'door' && along > op.a + .1 && along < op.b - .1)) continue; return true; }
+  for (const sg of wallSegs()) { const p = projSeg(x, z, sg); if (p.d > sg.t / 2 + .22) continue; const along = p.t * p.L; if (openingsOn(sg).some(op => op.o.type === 'door' && along > op.a + .1 && along < op.b - .1)) continue; return true; }
   return false;
 }
 function setWalk(on, at) {
@@ -991,14 +1014,15 @@ window.onShared = handleShared;
 
 /* ================= Einstellungen ================= */
 function fillSet() {
-  $('#sH').value = P.H; $('#sT').value = Math.round(P.T * 100);
+  $('#sH').value = P.H; $('#sT').value = Math.round(P.T * 100); $('#sTe').value = Math.round((P.Te || P.T) * 100);
   $('#underBox').style.display = P.under ? 'block' : 'none'; if (P.under) { $('#uOp').value = P.under.op; $('#uShow').textContent = P.under.show ? 'Ausblenden' : 'Einblenden'; }
   $('#aiKey').value = aiKey();
-  const A2 = P.rooms.reduce((s, r) => s + Math.abs(area(r.pts)), 0); $('#sum').textContent = `${P.rooms.length} Räume · ${fmt(A2, 1)} m² Wohnfläche · ${P.items.length} Möbel`;
+  const A2 = P.rooms.reduce((s, r) => s + innerArea(r), 0); $('#sum').textContent = `${P.rooms.length} Räume · ${fmt(A2, 1)} m² Grundfläche (lichte Maße) · ${P.items.length} Möbel. Flächen und Raummaße zeigt die App immer als Innenmaß von Wand zu Wand.`;
 }
 $('#gear').onclick = () => { fillSet(); openSheet('set'); };
 $('#sH').onchange = e => { snap(); P.H = clamp(+e.target.value || 2.5, 2, 6); changed(); fillSet(); };
 $('#sT').onchange = e => { snap(); P.T = clamp((+e.target.value || 20) / 100, .05, .6); changed(); fillSet(); };
+$('#sTe').onchange = e => { snap(); P.Te = clamp((+e.target.value || 30) / 100, .05, .8); changed(); fillSet(); };
 function saveFile(name, mime, text) {
   if (A && A.saveFile) { toast(A.saveFile(name, mime, text)); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type: mime})); a.download = name; a.click();
@@ -1006,12 +1030,13 @@ function saveFile(name, mime, text) {
 $('#exp').onclick = () => saveFile('Raumwerk_Projekt.json', 'application/json', JSON.stringify(P));
 $('#imp').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const j = JSON.parse(t); if (!Array.isArray(j.rooms)) throw 0; snap(); P = sanitize(j); sel = null; changed(); fitPlan(); fit3(); closeSheets(); toast('Projekt geladen'); }).catch(() => toast('Datei nicht lesbar')); e.target.value = ''; };
 $('#demo').onclick = () => { snap(); P = demo(); sel = null; changed(); fitPlan(); fit3(); closeSheets(); };
-$('#clear').onclick = async () => { if (!await dialog('Leeres Projekt?', '<p class="hint">Alle Räume und Möbel werden entfernt. „Rückgängig“ holt sie zurück.</p>')) return; snap(); P = {v: 1, H: P.H, T: P.T, rooms: [], openings: [], items: [], images: {}}; sel = null; changed(); closeSheets(); toast('Tippe auf „Raum“, um zu beginnen'); };
+$('#clear').onclick = async () => { if (!await dialog('Leeres Projekt?', '<p class="hint">Alle Räume und Möbel werden entfernt. „Rückgängig“ holt sie zurück.</p>')) return; snap(); P = {v: 1, H: P.H, T: P.T, Te: P.Te, rooms: [], openings: [], items: [], images: {}}; sel = null; changed(); closeSheets(); toast('Tippe auf „Raum“, um zu beginnen'); };
 function sanitize(j) {
   const n = v => Number.isFinite(+v) ? +v : 0, col = c => /^#[0-9a-f]{6}$/i.test(c) ? c : '#8d8f91';
   const images = {}; for (const [k, v] of Object.entries(j.images || {})) if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) images[String(k)] = v;
   const U = j.under, under = U && images[U.img] && n(U.mpp) > 0 ? {img: String(U.img), x: n(U.x), y: n(U.y), mpp: n(U.mpp), w: n(U.w), h: n(U.h), op: clamp(n(U.op), 0, 1), show: !!U.show} : null;
-  return {v: 1, H: clamp(n(j.H) || 2.5, 2, 6), T: clamp(n(j.T) || .2, .05, .6), images, under,
+  const T0 = clamp(n(j.T) || .2, .05, .6);
+  return {v: 1, H: clamp(n(j.H) || 2.5, 2, 6), T: T0, Te: clamp(n(j.Te) || T0, .05, .8), images, under,
     rooms: (j.rooms || []).filter(r => Array.isArray(r.pts) && r.pts.length >= 3).map(r => ({id: String(r.id || uid()), name: String(r.name || 'Raum'), floor: col(r.floor), pts: r.pts.map(p => [n(p[0]), n(p[1])])})),
     openings: (j.openings || []).map(o => ({id: String(o.id || uid()), type: o.type === 'win' ? 'win' : 'door', x: n(o.x), y: n(o.y), w: n(o.w) || .9, h: n(o.h) || 2, sill: n(o.sill)})),
     items: (j.items || []).map(i => ({id: String(i.id || uid()), type: CAT[i.type] || i.type === 'foto' ? i.type : 'kommode', name: String(i.name || 'Möbel'), x: n(i.x), y: n(i.y), rot: n(i.rot), w: n(i.w) || .5, d: n(i.d) || .5, h: n(i.h) || .5, elev: n(i.elev), color: col(i.color), img: i.img && images[i.img] ? String(i.img) : undefined, link: typeof i.link === 'string' && /^https?:\/\//.test(i.link) ? i.link : ''}))};
@@ -1071,8 +1096,8 @@ function recBox() { const R = REC.res; if (!R || !R.rooms.length) return null; c
 function recUI() {
   const R = REC.res, b = recBox(), doors = R.openings.filter(o => o.type === 'door').length;
   $('#recInfo').textContent = R.rooms.length ? `Erkannt: ${R.rooms.length} Räume, ${doors} Türen, ${R.openings.length - doors} Fenster. Prüfe das Bild oben – Namen und Maßstab kannst du hier anpassen.` : 'Keine geschlossenen Räume erkannt. Versuche „Erkennung anpassen“ (z. B. Wanddarstellung „Schraffiert/Umriss“ oder Türlücken größer) – oder ein schärferes, gerade aufgenommenes Bild.';
-  if (b) { $('#recW').value = +((b[2] - b[0]) * REC.mpp).toFixed(2); $('#recD').value = +((b[3] - b[1]) * REC.mpp).toFixed(2); }
-  $('#recRooms').innerHTML = R.rooms.map((q, i) => { const xs = q.pts.map(p => p[0]), ys = q.pts.map(p => p[1]); return `<div><i style="background:${RCOL[i % RCOL.length]}"></i><input type="text" data-ri="${i}" value="${esc(q.name)}"><small>${fmt((Math.max(...xs) - Math.min(...xs)) * REC.mpp, 2)} × ${fmt((Math.max(...ys) - Math.min(...ys)) * REC.mpp, 2)} m · ${fmt(q.areaPx * REC.mpp * REC.mpp, 1)} m²</small></div>`; }).join('');
+  if (b) { $('#recW').value = +((b[2] - b[0] + R.T) * REC.mpp).toFixed(2); $('#recD').value = +((b[3] - b[1] + R.T) * REC.mpp).toFixed(2); }
+  $('#recRooms').innerHTML = R.rooms.map((q, i) => { const xs = q.pts.map(p => p[0]), ys = q.pts.map(p => p[1]); const iw = (Math.max(...xs) - Math.min(...xs) - R.Tin) * REC.mpp, il = (Math.max(...ys) - Math.min(...ys) - R.Tin) * REC.mpp, ia = Math.max(0, q.areaPx - (Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys)) * R.Tin) * REC.mpp * REC.mpp; return `<div><i style="background:${RCOL[i % RCOL.length]}"></i><input type="text" data-ri="${i}" value="${esc(q.name)}"><small>innen ≈ ${fmt(iw, 2)} × ${fmt(il, 2)} m · ${fmt(ia, 1)} m²</small></div>`; }).join('');
   $$('#recRooms input').forEach(inp => inp.oninput = () => { const q = R.rooms[+inp.dataset.ri]; q.name = inp.value; REC.names[+inp.dataset.ri] = inp.value; drawRec(); });
   $('#recAIhint').textContent = REC.aiMsg || (aiKey() ? '' : 'Für die KI-Option trage unter ☰ → KI-Unterstützung deinen Anthropic-API-Schlüssel ein.');
   $$('#rec [data-blur]').forEach(btn => btn.classList.toggle('pri', btn.dataset.blur === REC.blur));
@@ -1108,8 +1133,8 @@ function drawRec() {
   const end = e => { pp.delete(e.pointerId); g = null; }; recC.addEventListener('pointerup', end); recC.addEventListener('pointercancel', end);
   recC.addEventListener('wheel', e => { e.preventDefault(); recView = recView || {x: 0, y: 0, z: 1}; recView.z = clamp(recView.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1, 6); drawRec(); }, {passive: false});
 }
-$('#recW').onchange = e => { const b = recBox(), v = +e.target.value; if (b && v > 0) { REC.mpp = v / (b[2] - b[0]); REC.mppSet = true; recUI(); } };
-$('#recD').onchange = e => { const b = recBox(), v = +e.target.value; if (b && v > 0) { REC.mpp = v / (b[3] - b[1]); REC.mppSet = true; recUI(); } };
+$('#recW').onchange = e => { const b = recBox(), v = +e.target.value; if (b && v > 0) { REC.mpp = v / (b[2] - b[0] + REC.res.T); REC.mppSet = true; recUI(); } };
+$('#recD').onchange = e => { const b = recBox(), v = +e.target.value; if (b && v > 0) { REC.mpp = v / (b[3] - b[1] + REC.res.T); REC.mppSet = true; recUI(); } };
 [['rS', 'sens'], ['rF', 'fine'], ['rG', 'gap']].forEach(([id, k]) => $('#' + id).oninput = e => { REC.opts[k] = +e.target.value; runRecog(false); });
 $$('#rec [data-blur]').forEach(b => b.onclick = () => { REC.blur = b.dataset.blur; runRecog(false); });
 $('#recNo').onclick = () => { $('#rec').classList.remove('on'); REC.on = false; };
@@ -1158,8 +1183,8 @@ function applyAI(ai, quiet) {
     if (!num(q.width_m) && num(q.area_m2) && room.areaPx > 0) ratios.push(Math.sqrt(num(q.area_m2) / room.areaPx) * 1.04);
   }
   const b = recBox(); let mpp = null;
-  if (b && num(ai.overall_width_m)) mpp = num(ai.overall_width_m) / (b[2] - b[0]);
-  else if (b && num(ai.overall_depth_m)) mpp = num(ai.overall_depth_m) / (b[3] - b[1]);
+  if (b && num(ai.overall_width_m)) mpp = num(ai.overall_width_m) / (b[2] - b[0] + R.T);
+  else if (b && num(ai.overall_depth_m)) mpp = num(ai.overall_depth_m) / (b[3] - b[1] + R.T);
   else if (ratios.length) { ratios.sort((a, b2) => a - b2); mpp = ratios[ratios.length >> 1]; }
   if (mpp && mpp > 0.001 && mpp < 1) { REC.mpp = mpp; REC.mppSet = true; }
   if (!quiet) REC.aiMsg = `Claude hat ${list.length} Räume gelesen` + (mpp ? ' und den Maßstab gesetzt.' : ' – keine Maße gefunden, bitte Gesamtbreite eintragen.');
@@ -1180,7 +1205,7 @@ function applyRecog(replace) {
     P.openings.push(o.type === 'door' ? {id: uid(), type: 'door', x: X(o.x), y: Y(o.y), w: Math.min(w, 2.4), h: 2.05, sill: 0} : {id: uid(), type: 'win', x: X(o.x), y: Y(o.y), w, h: 1.3, sill: .9});
   }
   // Außenwand-Stärke grob übernehmen
-  const t = clamp(Math.round(R.Tin * m * 100) / 100, .08, .4); if (replace && t) P.T = t;
+  if (replace) { P.T = clamp(Math.round(R.Tin * m * 100) / 100, .06, .4); P.Te = clamp(Math.round(R.T * m * 100) / 100, P.T, .8); }
   if ($('#recKeep').checked) {
     const k = Math.min(1, 1600 / Math.max(REC.w, REC.h)), c = document.createElement('canvas'); c.width = Math.round(REC.w * k); c.height = Math.round(REC.h * k); c.getContext('2d').drawImage(REC.cv, 0, 0, c.width, c.height);
     const id = uid(); P.images[id] = c.toDataURL('image/jpeg', .8);

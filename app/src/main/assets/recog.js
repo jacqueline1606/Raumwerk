@@ -197,6 +197,22 @@
   function inPoly(x, y, pts) { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
   function area(pts) { let s = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; s += p[0] * q[1] - q[0] * p[1]; } return s / 2; }
 
+  // Architektenpläne: Wände als schwarze Umrisslinien mit heller Schraffur dazwischen.
+  // Freiflächen zwischen den Umrissen, die schmal, lang und schraffiert (grau statt weiß) sind, = Wand.
+  function outlineDark(gray, opts) { const t = 105 + (opts.sens || 0) * 45, D = new Uint8Array(gray.length); for (let i = 0; i < gray.length; i++) D[i] = gray[i] < t ? 1 : 0; return D; }
+  function outlineWalls(gray, w, h, opts) {
+    const n = w * h, D = outlineDark(gray, opts), F = not(D), lb = label(F, w, h), dF = dist(F, w, h);
+    const N = lb.n + 1, maxd = new Float32Array(N), sum = new Float64Array(N), touch = new Uint8Array(N);
+    for (let k = 0; k < n; k++) { const id = lb.L[k]; if (!id) continue; if (dF[k] > maxd[id]) maxd[id] = dF[k]; sum[id] += gray[k]; const x = k % w, y = (k / w) | 0; if (!x || !y || x === w - 1 || y === h - 1) touch[id] = 1; }
+    const cap = Math.max(6, Math.min(w, h) / 40) * (opts.fine || 1), strip = new Uint8Array(N);
+    for (let id = 1; id < N; id++) { const a = lb.areas[id], m = maxd[id]; if (!touch[id] && m >= 2 && m <= cap && a >= 5 * m * m && sum[id] / a < 244) strip[id] = 1; }
+    const W0 = new Uint8Array(n); for (let k = 0; k < n; k++) W0[k] = strip[lb.L[k]];
+    const near = dilate(W0, w, h, 2.5), W = new Uint8Array(n);
+    for (let k = 0; k < n; k++) W[k] = W0[k] || (near[k] && D[k]) ? 1 : 0;
+    // Umrisslinien zwischen zwei Wandstreifen (Wandkreuzungen) schließen
+    return dilate(erode(dilate(W, w, h, 1.5), w, h, 1.5), w, h, 0);
+  }
+
   /**
    * gray: Uint8Array (0..255), w, h
    * opts: { sens: -1..1 (Schwelle), fine: 0.5..2 (Filter für dünne Linien), gap: 0.5..2 (Türlücken), angle: Grad oder null }
@@ -230,13 +246,14 @@
     for (let i = 5; i < 80; i++) { const v = bins[i] + 0.5 * ((bins[i - 1] || 0) + (bins[i + 1] || 0)); if (v >= Math.max(12, 0.15 * mx)) { thinHalf = i / 2; break; } }
     const r = Math.max(1.4, Math.min(6, 0.6 * thinHalf)) * opts.fine;
     // 3. Öffnen: dünne Linien entfernen
-    let W = dilate(erode(dark, w, h, r), w, h, r + 0.5);
+    let W = opts.outline ? outlineWalls(gray, w, h, opts) : dilate(erode(dark, w, h, r), w, h, r + 0.5);
+    if (opts.outline) { const D = outlineDark(gray, opts); for (let i = 0; i < n; i++) dark[i] = D[i]; }
     // kleine Bruchstücke (Text in Fettdruck, Punkte) entfernen
     {
-      const lb = label(W, w, h), minA = Math.max(30, thick * thick * 0.6);
+      const lb = label(W, w, h), minA = opts.outline ? 40 : Math.max(30, thick * thick * 0.6);
       const bb = Array.from({length: lb.n + 1}, () => [w, h, -1, -1]);
       for (let k = 0; k < n; k++) { const id = lb.L[k]; if (!id) continue; const x = k % w, y = (k / w) | 0, b = bb[id]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
-      for (let k = 0; k < n; k++) { const id = lb.L[k]; if (!id) continue; const b = bb[id]; if (lb.areas[id] < minA || Math.max(b[2] - b[0], b[3] - b[1]) < thick * 0.9) W[k] = 0; }
+      for (let k = 0; k < n; k++) { const id = lb.L[k]; if (!id) continue; const b = bb[id]; if (lb.areas[id] < minA || Math.max(b[2] - b[0], b[3] - b[1]) < (opts.outline ? 8 : thick * 0.9)) W[k] = 0; }
     }
     // Wandstärke aus der bereinigten Maske
     const dW = dist(W, w, h), wr = [];
@@ -246,7 +263,7 @@
     const Tin = Math.max(2, 2 * (wr.length ? wr[Math.floor(wr.length * 0.35)] : thinHalf));
     // 4. Tür- und Fensterlücken schließen: Lücke in einer Zeile/Spalte zwischen zwei Wandstücken überbrücken,
     //    wenn mindestens eine Seite ein langes Wandstück in dieser Richtung ist (Flure zwischen zwei Wänden bleiben offen)
-    const g = Math.round(T * 1.7 * opts.gap), Lshort = T * 4.6 * opts.gap, Llong = T * 8 * opts.gap, longRun = T * 2;
+    const g = Math.round(T * 1.7 * opts.gap); let Lshort = T * 4.6 * opts.gap, Llong = T * 8 * opts.gap, longRun = T * 2, anchorRun = Math.max(4, Math.min(T * 2, Tin * 1.2));
     const barrier = Uint8Array.from(W);
     // Lauflängen je Pixel waagerecht (hr) und senkrecht (vr)
     const hr = new Uint16Array(n), vr = new Uint16Array(n);
@@ -260,8 +277,8 @@
         let j = i; while (j < len && get(j)) j++;
         const runLen = j - i;
         if (prevEnd >= 0) {
-          const gap = i - prevEnd, aFree = perp(prevEnd - 1) < longRun, bFree = perp(i) < longRun;
-          const aLong = prevLen >= longRun && aFree, bLong = runLen >= longRun && bFree;
+          const gap = i - prevEnd, pm = (a0, d) => { let m = 0; for (let q = 0; q < Math.min(6, d > 0 ? runLen : prevLen); q++) m = Math.max(m, perp(a0 + d * q)); return m; }, pa = pm(prevEnd - 1, -1), pb = pm(i, 1), aFree = pa < longRun && prevLen > pa * 1.15, bFree = pb < longRun && runLen > pb * 1.15; // Anschlag muss in Brückenrichtung verlaufen
+          const aLong = prevLen >= anchorRun && aFree, bLong = runLen >= anchorRun && bFree;
           const okShort = gap <= Lshort && (aLong || bLong), okLong = gap <= Llong && aLong && bLong;
           if (gap > 0 && (okShort || okLong)) for (let k = prevEnd; k < i; k++) set(k);
         }
@@ -364,12 +381,18 @@
 
   function analyzeBest(gray, w, h, opts) {
     const base = Math.max(w, h) / 500; let best = null;
-    for (const bl of [0, Math.max(2, base * 1.5), Math.max(3, base * 3)]) {
-      const r = analyze(gray, w, h, Object.assign({}, opts, {blur: bl}));
-      const score = r.rooms.length * 1000 + r.rooms.reduce((a, q) => a + q.areaPx, 0) / (w * h) * 500;
-      if (!best || score > best.score * 1.15) { best = r; best.score = score; best.blur = bl; }
-      if (bl === 0 && r.rooms.length >= 3) break; // gefüllte Wände: erster Versuch reicht
+    const tries = [{}, {outline: true}, {blur: Math.max(2, base * 1.5)}, {blur: Math.max(3, base * 3)}];
+    for (const t of tries) {
+      const r = analyze(gray, w, h, Object.assign({}, opts, t));
+      // Bewertung: echte Räume zählen, kleine Schnipsel (Text, Symbole) bestrafen
+      const amax = Math.max(1, ...r.rooms.map(q => q.areaPx)), ok = r.rooms.filter(q => q.areaPx >= amax * 0.08), junk = r.rooms.length - ok.length;
+      const score = ok.length * 1000 + ok.reduce((a, q) => a + q.areaPx, 0) / (w * h) * 800 - junk * 400;
+      if (!best || score > best.score * 1.1) { best = r; best.score = score; best.mode = t; }
+      if (!t.outline && !t.blur && ok.length >= 3 && !junk) break; // gefüllte Wände: erster Versuch reicht
+      if (t.outline && ok.length >= 3) { best = r; best.score = score; best.mode = t; break; } // Umriss/Schraffur erkannt: verlässlicher als Weichzeichnen
     }
+    const amax = Math.max(1, ...best.rooms.map(q => q.areaPx));
+    best.rooms = best.rooms.filter(q => q.areaPx >= amax * 0.04);
     return best;
   }
 
