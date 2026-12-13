@@ -237,11 +237,12 @@ const CAT = {
   kommode: ['Kommode', 1.0, 0.45, 0.8, '#efeee9'], schreib: ['Schreibtisch', 1.4, 0.7, 0.75, '#efeee9'], kueche: ['Küchenzeile', 2.4, 0.6, 0.9, '#efeee9'],
   haenge: ['Hängeschrank', 1.2, 0.35, 0.7, '#efeee9'], kuehl: ['Kühlschrank', 0.6, 0.65, 1.85, '#e4e4e2'], tv: ['TV-Board', 1.6, 0.4, 0.5, '#4a4c4f'],
   wanne: ['Badewanne', 1.7, 0.75, 0.6, '#f4f4f2'], dusche: ['Dusche', 0.9, 0.9, 2.0, '#f4f4f2'], wc: ['WC', 0.4, 0.65, 0.8, '#f4f4f2'],
-  becken: ['Waschtisch', 0.6, 0.45, 0.85, '#f4f4f2'], teppich: ['Teppich', 2.0, 1.4, 0.01, '#c99a3a'], pflanze: ['Pflanze', 0.45, 0.45, 1.2, '#6f8f6a'],
+  becken: ['Waschtisch mit Becken', 0.8, 0.48, 0.85, '#efeee9'], teppich: ['Teppich', 2.0, 1.4, 0.01, '#c99a3a'], pflanze: ['Pflanze', 0.45, 0.45, 1.2, '#6f8f6a'],
   lampe: ['Stehlampe', 0.35, 0.35, 1.6, '#4a4c4f'],
-  ofen: ['Holzofen', 0.55, 0.5, 1.1, '#3a3a3c'], kuecheL: ['Küche L-Form', 2.7, 1.8, 0.9, '#efeee9']
+  ofen: ['Holzofen', 0.55, 0.5, 1.1, '#3a3a3c'], kuecheL: ['Küche L-Form', 2.7, 1.8, 0.9, '#efeee9'],
+  waschm: ['Waschmaschine', 0.6, 0.6, 0.85, '#f6f6f4'], trockner: ['Trockner', 0.6, 0.6, 0.85, '#f6f6f4'], spiegel: ['Spiegelschrank', 0.8, 0.15, 0.7, '#efeee9']
 };
-const ELEV = {haenge: 1.45};
+const ELEV = {haenge: 1.45, spiegel: 1.2};
 function demo() {
   const R = (name, pts, floor) => ({id: uid(), name, pts, floor});
   const O = (type, x, y, w, h, sill) => ({id: uid(), type, x, y, w, h, sill});
@@ -1018,7 +1019,21 @@ function parts(it) {
     case 'wanne': add(0, 0, 0, w, d, h, c); add(0, 0, h - .001, w - .12, d - .12, .002, hex('#bcd4e6')); add(-w / 2 + .1, 0, h, .04, .04, .2, steel); break;
     case 'dusche': add(0, 0, 0, w, d, .05, c); add(0, -d / 2 + .1, 1.9, .2, .2, .02, steel); add(0, -d / 2 + .01, .05, .03, .02, 1.85, steel); break;
     case 'wc': add(0, -d / 2 + .1, .3, w, .18, h - .3, c); add(0, .05, 0, w * .9, d - .25, .4, c); add(0, .05, .4, w * .95, d - .25, .03, hex('#e0e0de')); break;
-    case 'becken': add(0, 0, h - .15, w, d, .15, c); add(0, -.03, h - .02, w - .12, d - .16, .02, hex('#d9e3ea')); add(0, -d / 2 + .05, h, .03, .03, .15, steel); add(0, -.05, 0, w * .4, d * .5, h - .15, hex('#e8e8e6')); break;
+    case 'becken': { // Unterschrank mit zwei Türen, Keramikplatte mit eingelassenem Becken, Armatur
+      const cer = hex('#f7f7f5'), bowl = hex('#dfe7ec');
+      add(0, -.02, .25, w, d - .04, h - .27, c); add(-w / 4, d / 2 - .03, .26, w / 2 - .01, .01, h - .3, lt); add(w / 4, d / 2 - .03, .26, w / 2 - .01, .01, h - .3, lt);
+      add(-.03, d / 2 - .02, h * .55, .015, .02, .12, metal); add(.03, d / 2 - .02, h * .55, .015, .02, .12, metal);
+      add(0, 0, h - .03, w, d, .05, cer); add(0, .03, h + .015, Math.min(.5, w - .12), d - .2, .006, bowl);
+      add(0, -d / 2 + .07, h + .02, .04, .04, .16, steel); add(0, -d / 2 + .12, h + .16, .03, .1, .03, steel); break; }
+    case 'waschm': case 'trockner': { // Gerät mit Bedienblende und runder Tür
+      add(0, 0, 0, w, d, h, c); add(0, d / 2 + .003, h - .14, w - .04, .006, .12, hex('#dcdcda'));
+      add(w * .3, d / 2 + .008, h - .1, .07, .01, .05, metal);
+      const R = Math.min(w, h) * .3, cy = h * .42; add(0, d / 2 + .004, cy - R, 2 * R, .01, 2 * R, hex('#9a9c9e')); // Türring
+      for (const [f, z] of [[.78, .006], [.58, .01]]) add(0, d / 2 + .009 + z, cy - R * f, 2 * R * f, .004, 2 * R * f, it.type === 'waschm' ? hex(z > .008 ? '#5f8296' : '#8fa9b8') : hex('#cfd3d6')); break; }
+    case 'spiegel': { // hängender Schrank mit Spiegeltüren
+      add(0, 0, 0, w, d, h, c); const n = Math.max(1, Math.round(w / .4));
+      for (let i = 0; i < n; i++) add(-w / 2 + w / n * (i + .5), d / 2 + .004, .02, w / n - .01, .008, h - .04, hex('#cfe0ea'));
+      add(0, d / 2 + .01, -.04, w, .02, .03, hex('#f4ecd8')); break; }
     case 'teppich': add(0, 0, 0, w, d, Math.max(.008, h), c); break;
     case 'pflanze': add(0, 0, 0, w * .6, d * .6, h * .3, hex('#a46a4a')); for (let i = 0; i < 4; i++) add(Math.sin(i * 1.7) * w * .15, Math.cos(i * 1.7) * d * .15, h * .3 + i * h * .14, w * (.95 - i * .18), d * (.95 - i * .18), h * .2, i % 2 ? c : c.map(v => v * .8)); break;
     case 'lampe': add(0, 0, 0, w * .7, d * .7, .03, metal); add(0, 0, .03, .03, .03, h - .35, metal); add(0, 0, h - .35, w, d, .32, hex('#f4ecd8')); break;
@@ -1626,7 +1641,7 @@ addEventListener('resize', () => { setTb(); sizePlan(); drawPlan(); need3d = tru
   if (A) setTimeout(() => checkUpdate(false), 2000);
 })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) handleShared(); });
-window.__raumwerk = {get P() { return P; }, W2S: (x, y) => W2S(x, y)}; // für automatische Tests
+window.__raumwerk = {get P() { return P; }, W2S: (x, y) => W2S(x, y), cam, redraw: () => { geomDirty = true; need3d = true; }}; // für automatische Tests
 }
 </script>
 </body>
