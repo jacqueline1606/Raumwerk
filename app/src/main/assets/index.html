@@ -159,6 +159,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
   <h3>Grundriss aus Bild</h3>
   <p class="hint" style="margin-top:0">Foto, Scan oder Exposé-Bild eines Grundrisses: Wände, Räume, Türen und Fenster werden erkannt.</p>
   <div class="row" style="margin-top:6px"><label class="btn pri file">Grundriss-Bild wählen<input type="file" accept="image/*" class="pickPlan"></label></div>
+  <div class="row" style="margin-top:8px"><button class="btn" id="calibBtn">Maßstab mit bekannter Strecke korrigieren</button></div>
   <div id="underBox" style="display:none">
     <label for="uOp" style="margin-top:10px">Vorlage-Bild im Plan: Deckkraft</label><input type="range" id="uOp" min="0" max="1" step="0.05">
     <div class="row"><button class="btn" id="uShow">Ausblenden</button><button class="btn red" id="uDel">Vorlage entfernen</button></div>
@@ -180,7 +181,8 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
     <p class="hint" id="recInfo" style="margin-top:0"></p>
     <div class="f2"><div><label for="recW">Außenbreite (m)</label><input type="number" id="recW" step="0.01" inputmode="decimal"></div><div><label for="recD">Außentiefe (m)</label><input type="number" id="recD" step="0.01" inputmode="decimal"></div></div>
     <p class="hint">Außenmaß des Gebäudes wie an der äußeren Maßkette (z. B. 7,28 m). Alles andere wird daraus berechnet; Räume werden mit lichten Innenmaßen angezeigt.</p>
-    <div class="row"><button class="btn" id="recAI">Mit KI Namen &amp; Maße lesen</button></div>
+    <div class="row"><button class="btn" id="recMeas">Strecke im Bild messen</button><button class="btn" id="recAI">Mit KI Namen &amp; Maße lesen</button></div>
+    <p class="hint" id="recMeasHint" style="display:none;color:var(--acc)">Tippe im Bild oben auf Anfang und Ende einer bemaßten Strecke (z. B. die Maßkette „4,06“). Zum Zielen vorher mit zwei Fingern hineinzoomen.</p>
     <p class="hint" id="recAIhint"></p>
     <h3 style="font-size:15px;margin:14px 0 4px;color:var(--mute)">Räume</h3>
     <div id="recRooms"></div>
@@ -466,6 +468,11 @@ function drawPlan() {
     drawPts.forEach((p, i) => { const [a, b] = W2S(p[0], p[1]); x.fillStyle = i ? '#fff' : acc; x.beginPath(); x.arc(a, b, i ? 6 : 9, 0, 7); x.fill(); x.stroke(); });
     if (hover && drawPts.length) { const l = drawPts[drawPts.length - 1], [a, b] = W2S((l[0] + hover[0]) / 2, (l[1] + hover[1]) / 2); x.fillStyle = acc; x.font = '600 12px system-ui'; x.fillText(fmt(Math.hypot(hover[0] - l[0], hover[1] - l[1])) + ' m', a, b - 12); }
   }
+  // Messstrecke
+  if (tool === 'calib' && drawPts.length) {
+    x.strokeStyle = acc; x.fillStyle = acc; x.lineWidth = 2.5; x.beginPath(); drawPts.forEach((p, i) => { const [a, b] = W2S(p[0], p[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }); x.stroke();
+    drawPts.forEach(p => { const [a, b] = W2S(p[0], p[1]); x.beginPath(); x.arc(a, b, 7, 0, 7); x.fill(); });
+  }
   // Maßstab
   const m = s >= 60 ? 1 : s >= 25 ? 2 : 5; x.fillStyle = dark ? '#ddd' : '#22201d'; x.fillRect(12, h - 18, m * s, 4); x.font = '12px system-ui'; x.textAlign = 'left'; x.fillText(m + ' m', 12, h - 28);
 }
@@ -548,6 +555,12 @@ function endPtr(e) {
     if (drawPts.length >= 3 && Math.hypot(p[0] - drawPts[0][0], p[1] - drawPts[0][1]) < 0.25) { finishDraw(); return; }
     drawPts.push(p); hover = null; drawPlan(); setHint(); return;
   }
+  if (tool === 'calib') {
+    let p = [wx, wy]; for (const r of P.rooms) for (const q of r.pts) if (Math.hypot(q[0] - wx, q[1] - wy) < 12 / view.s) p = [q[0], q[1]];
+    drawPts.push(p); drawPlan(); setHint();
+    if (drawPts.length === 2) calibAsk();
+    return;
+  }
   if (tool === 'door' || tool === 'win') {
     let best = null; for (const sg of wallSegs()) { const q = projSeg(wx, wy, sg); if (!best || q.d < best.d) best = q; }
     if (!best || best.d > 0.6) { toast('Tippe näher an eine Wand'); return; }
@@ -564,7 +577,23 @@ function finishDraw() {
 }
 
 /* ---- Werkzeuge ---- */
-const HINTS = {sel: '', draw: 'Tippe die Ecken des Raums. Ersten Punkt antippen zum Schließen.', door: 'Tippe auf eine Wand, um eine Tür einzusetzen.', win: 'Tippe auf eine Wand, um ein Fenster einzusetzen.'};
+async function calibAsk() {
+  const [a, b] = drawPts, meas = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (meas < 0.05) { toast('Punkte liegen zu nah beieinander'); drawPts = []; drawPlan(); return; }
+  const ok = await dialog('Maßstab korrigieren', `<p class="hint" style="margin-top:0">Die markierte Strecke ist im Plan jetzt <b>${fmt(meas, 2)} m</b> lang. Wie lang ist sie in echt?</p><label for="cL">Echte Länge (m)</label><input type="number" id="cL" step="0.01" inputmode="decimal" placeholder="z. B. 4,06"><p class="hint">Räume, Türen, Fenster, Wände und das Vorlage-Bild werden passend vergrößert oder verkleinert. Möbel behalten ihre Größe.</p>`);
+  const real = +String($('#cL').value).replace(',', '.');
+  drawPts = []; setTool('sel');
+  if (!ok || !(real > 0)) { drawPlan(); return; }
+  const k = real / meas, sc = v => Math.round(v * k * 1000) / 1000;
+  snap();
+  P.rooms.forEach(r => r.pts.forEach(p => { p[0] = sc(p[0]); p[1] = sc(p[1]); }));
+  P.openings.forEach(o => { o.x = sc(o.x); o.y = sc(o.y); o.w = clamp(sc(o.w), .3, 6); });
+  P.items.forEach(it => { it.x = sc(it.x); it.y = sc(it.y); });
+  if (P.under) { P.under.x *= k; P.under.y *= k; P.under.mpp *= k; }
+  P.T = clamp(sc(P.T), .05, .6); P.Te = clamp(sc(P.Te || P.T), .05, .8);
+  changed(); fitPlan(); fit3(); toast(`Maßstab angepasst (× ${fmt(k, 3)})`);
+}
+const HINTS = {sel: '', calib: 'Tippe Anfang und Ende einer Strecke, deren Länge du kennst – z. B. eine Maßkette im Vorlage-Bild oder eine Raumwand.', draw: 'Tippe die Ecken des Raums. Ersten Punkt antippen zum Schließen.', door: 'Tippe auf eine Wand, um eine Tür einzusetzen.', win: 'Tippe auf eine Wand, um ein Fenster einzusetzen.'};
 function setHint(t) { $('#hintTxt').textContent = t != null ? t : (tool === 'draw' && drawPts.length >= 3 ? 'Ersten Punkt antippen oder hier fertigstellen.' : HINTS[tool] || ''); }
 function setTool(t) {
   if (t === 'lib') { openSheet('lib'); return; }
@@ -1020,6 +1049,7 @@ function fillSet() {
   const A2 = P.rooms.reduce((s, r) => s + innerArea(r), 0); $('#sum').textContent = `${P.rooms.length} Räume · ${fmt(A2, 1)} m² Grundfläche (lichte Maße) · ${P.items.length} Möbel. Flächen und Raummaße zeigt die App immer als Innenmaß von Wand zu Wand.`;
 }
 $('#gear').onclick = () => { fillSet(); openSheet('set'); };
+$('#calibBtn').onclick = () => { if (!P.rooms.length && !P.under) { toast('Noch kein Grundriss vorhanden'); return; } closeSheets(); setMode(false); setTool('calib'); };
 $('#sH').onchange = e => { snap(); P.H = clamp(+e.target.value || 2.5, 2, 6); changed(); fillSet(); };
 $('#sT').onchange = e => { snap(); P.T = clamp((+e.target.value || 20) / 100, .05, .6); changed(); fillSet(); };
 $('#sTe').onchange = e => { snap(); P.Te = clamp((+e.target.value || 30) / 100, .05, .8); changed(); fillSet(); };
@@ -1069,7 +1099,7 @@ async function startRecog(dataUrl) {
       const c2 = document.createElement('canvas'); c2.width = w; c2.height = h; const x2 = c2.getContext('2d'); x2.fillStyle = '#fff'; x2.fillRect(0, 0, w, h);
       x2.translate(w / 2, h / 2); x2.rotate(-ang * DEG); x2.drawImage(c, -w / 2, -h / 2); c = c2;
     }
-    REC.cv = c; REC.w = w; REC.h = h; REC.gray = grayOf(c);
+    REC.cv = c; REC.w = w; REC.h = h; REC.gray = grayOf(c); REC.meas = null; $('#recMeasHint').style.display = 'none';
     runRecog(true);
   };
   im.onerror = () => toast('Bild nicht lesbar');
@@ -1121,16 +1151,23 @@ function drawRec() {
     x.fillStyle = '#fffe'; x.fillRect(q.cx - tw / 2, q.cy - 10 / k, tw, 20 / k); x.fillStyle = c; x.fillText(t, q.cx, q.cy);
   });
   for (const o of R.openings) { x.fillStyle = o.type === 'door' ? '#2f9e66' : '#3d7cc9'; x.beginPath(); x.arc(o.x, o.y, 6 / k, 0, 7); x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 1.5 / k; x.stroke(); }
-  x.restore();
+  if (REC.meas && REC.meas.length) { x.strokeStyle = '#c0392b'; x.fillStyle = '#c0392b'; x.lineWidth = 3 / k; x.beginPath(); REC.meas.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.stroke(); REC.meas.forEach(p => { x.beginPath(); x.arc(p[0], p[1], 6 / k, 0, 7); x.fill(); }); }
+  x.restore(); REC.view = {k, ox, oy, d};
 }
 // Zoomen/Verschieben in der Prüf-Ansicht
 { const pp = new Map(); let g = null;
-  recC.addEventListener('pointerdown', e => { recC.setPointerCapture(e.pointerId); pp.set(e.pointerId, {x: e.offsetX, y: e.offsetY}); recView = recView || {x: 0, y: 0, z: 1}; g = pp.size === 2 ? {d: (() => { const [a, b] = [...pp.values()]; return Math.hypot(a.x - b.x, a.y - b.y); })()} : null; });
-  recC.addEventListener('pointermove', e => { const p = pp.get(e.pointerId); if (!p) return; const d = Math.min(2, devicePixelRatio || 1);
+  let down = null;
+  recC.addEventListener('pointerdown', e => { down = {x: e.offsetX, y: e.offsetY, moved: false}; recC.setPointerCapture(e.pointerId); pp.set(e.pointerId, {x: e.offsetX, y: e.offsetY}); recView = recView || {x: 0, y: 0, z: 1}; g = pp.size === 2 ? {d: (() => { const [a, b] = [...pp.values()]; return Math.hypot(a.x - b.x, a.y - b.y); })()} : null; });
+  recC.addEventListener('pointermove', e => { const p = pp.get(e.pointerId); if (!p) return; const d = Math.min(2, devicePixelRatio || 1); if (down && Math.hypot(e.offsetX - down.x, e.offsetY - down.y) > 6) down.moved = true; if (pp.size === 1 && down && !down.moved) return;
     if (pp.size === 2 && g) { pp.set(e.pointerId, {x: e.offsetX, y: e.offsetY}); const [a, b] = [...pp.values()], nd = Math.hypot(a.x - b.x, a.y - b.y); recView.z = clamp(recView.z * nd / g.d, 1, 6); g.d = nd; }
     else { recView.x += (e.offsetX - p.x) * d; recView.y += (e.offsetY - p.y) * d; pp.set(e.pointerId, {x: e.offsetX, y: e.offsetY}); }
     drawRec(); });
-  const end = e => { pp.delete(e.pointerId); g = null; }; recC.addEventListener('pointerup', end); recC.addEventListener('pointercancel', end);
+  const end = e => {
+    const tap = down && !down.moved && pp.size === 1; pp.delete(e.pointerId); g = null;
+    if (tap && REC.meas && REC.view) { const v = REC.view; REC.meas.push([(e.offsetX * v.d - v.ox) / v.k, (e.offsetY * v.d - v.oy) / v.k]); drawRec(); if (REC.meas.length === 2) recMeasAsk(); }
+    down = null;
+  };
+  recC.addEventListener('pointerup', end); recC.addEventListener('pointercancel', e => { pp.delete(e.pointerId); g = null; down = null; });
   recC.addEventListener('wheel', e => { e.preventDefault(); recView = recView || {x: 0, y: 0, z: 1}; recView.z = clamp(recView.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1, 6); drawRec(); }, {passive: false});
 }
 $('#recW').onchange = e => { const b = recBox(), v = +e.target.value; if (b && v > 0) { REC.mpp = v / (b[2] - b[0] + REC.res.T); REC.mppSet = true; recUI(); } };
@@ -1190,6 +1227,15 @@ function applyAI(ai, quiet) {
   if (!quiet) REC.aiMsg = `Claude hat ${list.length} Räume gelesen` + (mpp ? ' und den Maßstab gesetzt.' : ' – keine Maße gefunden, bitte Gesamtbreite eintragen.');
 }
 $('#recAI').onclick = aiRead;
+$('#recMeas').onclick = () => { REC.meas = []; $('#recMeasHint').style.display = 'block'; $('#recStage').scrollIntoView({behavior: 'smooth'}); drawRec(); };
+async function recMeasAsk() {
+  const [a, b] = REC.meas, px = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const ok = await dialog('Strecke im Bild', `<label for="mL">Wie lang ist diese Strecke laut Plan (m)?</label><input type="number" id="mL" step="0.01" inputmode="decimal" placeholder="z. B. 4,06">`);
+  const v = +String($('#mL').value).replace(',', '.');
+  REC.meas = null; $('#recMeasHint').style.display = 'none';
+  if (ok && v > 0 && px > 3) { REC.mpp = v / px; REC.mppSet = true; REC.aiMsg = `Maßstab aus gemessener Strecke: ${fmt(v, 2)} m.`; }
+  recUI(); drawRec();
+}
 function applyRecog(replace) {
   const R = REC.res, b = recBox(); if (!R || !b) { toast('Keine Räume zum Übernehmen'); return; }
   const m = REC.mpp, r2 = v => Math.round(v * 100) / 100;
@@ -1245,6 +1291,7 @@ addEventListener('resize', () => { setTb(); sizePlan(); drawPlan(); need3d = tru
   if (A) setTimeout(() => checkUpdate(false), 2000);
 })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) handleShared(); });
+window.__raumwerk = {get P() { return P; }, W2S: (x, y) => W2S(x, y)}; // für automatische Tests
 }
 </script>
 </body>
