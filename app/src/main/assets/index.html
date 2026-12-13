@@ -163,7 +163,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:30px}
   <h3>Grundriss aus Bild</h3>
   <p class="hint" style="margin-top:0">Foto, Scan oder Exposé-Bild: Wände, Räume, Türen und Fenster werden erkannt. Mehrere Bilder auf einmal (z. B. EG und OG) werden nacheinander geprüft und je ein Geschoss.</p>
   <div class="row" style="margin-top:6px"><label class="btn pri file">Grundriss-Bilder wählen<input type="file" accept="image/*" class="pickPlan" multiple></label></div>
-  <div class="row" style="margin-top:8px"><button class="btn" id="calibBtn">Maßstab mit bekannter Strecke korrigieren</button></div>
+  <div class="row" style="margin-top:8px"><button class="btn" id="calibBtn">Maßstab mit bekannter Strecke korrigieren</button><button class="btn" id="tidyBtn">Grundriss bereinigen</button></div>
   <div id="underBox" style="display:none">
     <label for="uOp" style="margin-top:10px">Vorlage-Bild im Plan: Deckkraft</label><input type="range" id="uOp" min="0" max="1" step="0.05">
     <div class="row"><button class="btn" id="uShow">Ausblenden</button><button class="btn red" id="uDel">Vorlage entfernen</button></div>
@@ -438,6 +438,7 @@ function drawPlan() {
       const isSel = sel && sel.kind === 'op' && sel.id === op.o.id;
       x.strokeStyle = isSel ? css('--acc') : (dark ? '#9fc3e6' : '#4b7fb0'); x.lineWidth = isSel ? 3 : 1.5;
       if (op.o.type === 'win') { const nx = -uy * T / 2.6, ny = ux * T / 2.6; x.beginPath(); x.moveTo(p1[0] + nx, p1[1] + ny); x.lineTo(p2[0] + nx, p2[1] + ny); x.moveTo(p1[0] - nx, p1[1] - ny); x.lineTo(p2[0] - nx, p2[1] - ny); x.stroke(); }
+      else if (op.o.pass) { x.setLineDash([4, 4]); x.beginPath(); x.moveTo(p1[0], p1[1]); x.lineTo(p2[0], p2[1]); x.stroke(); x.setLineDash([]); }
       else { const r = (op.b - op.a) * s, ang = Math.atan2(uy, ux); x.beginPath(); x.moveTo(p1[0], p1[1]); x.arc(p1[0], p1[1], r, ang, ang + Math.PI / 2); x.closePath(); x.stroke(); }
       x.lineCap = 'square';
     }
@@ -511,6 +512,7 @@ pc.addEventListener('pointerdown', e => {
   if (ptr.size === 2) { const [a, b] = [...ptr.values()]; gesture = {kind: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, moved: true}; return; }
   const [wx, wy] = S2W(e.offsetX, e.offsetY);
   gesture = {kind: 'pan', sx: e.offsetX, sy: e.offsetY, wx, wy, moved: false, snapped: false};
+  if (tool === 'fmove') { gesture = Object.assign(gesture, {kind: 'fmove', start: [wx, wy], done: [0, 0]}); return; }
   if (tool === 'sel') {
     const h = hitPlan(wx, wy);
     if (h && h.kind === 'rot') gesture = Object.assign(gesture, {kind: 'rot', it: h.it});
@@ -534,6 +536,10 @@ pc.addEventListener('pointermove', e => {
   if (!gesture.moved) return;
   const [wx, wy] = S2W(nx, ny);
   if (tool === 'draw') { hover = snapPt([wx, wy]); drawPlan(); return; }
+  if (gesture.kind === 'fmove') {
+    if (!gesture.snapped) { snap(); gesture.snapped = true; }
+    const [tx, ty] = floorSnap(wx - gesture.start[0], wy - gesture.start[1]); moveFloor(tx - gesture.done[0], ty - gesture.done[1]); gesture.done = [tx, ty]; changed(); return;
+  }
   if (gesture.kind === 'pan') { view.x -= (nx - p.x) / view.s; view.y -= (ny - p.y) / view.s; drawPlan(); return; }
   if (!gesture.snapped) { snap(); gesture.snapped = true; }
   if (gesture.kind === 'vtx') { gesture.r.pts[gesture.i] = snapPt([wx, wy]); changed(); updateProps(); return; }
@@ -587,6 +593,63 @@ function finishDraw() {
   P.rooms.push(r); drawPts = []; hover = null; changed(); setTool('sel'); select({kind: 'room', id: r.id});
 }
 
+/* ---- Grundriss bereinigen: Treppchen glätten, Winkel auf 45°-Raster, gemeinsame Wände angleichen ---- */
+function dpClosed(pts, eps) {
+  if (pts.length < 5) return pts;
+  const dl = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1e-9; return Math.abs(dy * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]) / L; };
+  const rec = arr => { let mi = -1, md = 0; for (let i = 1; i < arr.length - 1; i++) { const d = dl(arr[i], arr[0], arr[arr.length - 1]); if (d > md) { md = d; mi = i; } } return md > eps ? rec(arr.slice(0, mi + 1)).slice(0, -1).concat(rec(arr.slice(mi))) : [arr[0], arr[arr.length - 1]]; };
+  let far = 0, fd = 0; pts.forEach((p, i) => { const d = Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]); if (d > fd) { fd = d; far = i; } });
+  return rec(pts.slice(0, far + 1)).slice(0, -1).concat(rec(pts.slice(far).concat([pts[0]])).slice(0, -1));
+}
+function tidyFloor() {
+  const SN = 10 * DEG, tol = .16, all = [];
+  // 1) je Raum: vereinfachen, Kanten als Geraden mit gerundeter Richtung
+  for (const r of P.rooms) {
+    let pts = dpClosed(r.pts.map(p => [p[0], p[1]]), .07);
+    const L = [];
+    pts.forEach((a, i) => {
+      const b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy); if (len < 1e-4) return;
+      let ang = Math.atan2(dy, dx); const q = Math.round(ang / (Math.PI / 4)) * Math.PI / 4; if (Math.abs(ang - q) < SN) ang = q;
+      const d = [Math.cos(ang), Math.sin(ang)], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      L.push({d, m, len, a, b, key: Math.abs(ang - q) < 1e-9 ? ((Math.round(ang / (Math.PI / 4)) % 4) + 4) % 4 : null});
+    });
+    // gleiche Richtung hintereinander zusammenfassen
+    for (let i = 0; L.length > 3 && i < L.length; i++) {
+      const A = L[i], B = L[(i + 1) % L.length];
+      if (Math.abs(A.d[0] * B.d[1] - A.d[1] * B.d[0]) < 1e-6 && A.d[0] * B.d[0] + A.d[1] * B.d[1] > 0) { const w = A.len + B.len; A.m = [(A.m[0] * A.len + B.m[0] * B.len) / w, (A.m[1] * A.len + B.m[1] * B.len) / w]; A.len = w; A.b = B.b; L.splice((i + 1) % L.length, 1); i--; }
+    }
+    r._L = L; L.forEach(l => all.push(l));
+  }
+  // 2) parallele Kanten verschiedener Räume auf derselben Wand angleichen
+  for (let k = 0; k < 4; k++) {
+    const grp = all.filter(l => l.key === k), n = k % 2 === 0 ? [0, 1] : k === 1 ? [-Math.SQRT1_2, Math.SQRT1_2] : [Math.SQRT1_2, Math.SQRT1_2];
+    const nn = k === 2 ? [1, 0] : k === 0 ? [0, 1] : n;
+    grp.forEach(l => l.c = nn[0] * l.m[0] + nn[1] * l.m[1]); grp.sort((a, b) => a.c - b.c);
+    let cl = []; const flush = () => { if (!cl.length) return; const c = cl.reduce((a, l) => a + l.c * l.len, 0) / cl.reduce((a, l) => a + l.len, 0); cl.forEach(l => { const dc = c - l.c; l.m = [l.m[0] + nn[0] * dc, l.m[1] + nn[1] * dc]; }); cl = []; };
+    for (const l of grp) { if (cl.length && l.c - cl[cl.length - 1].c > tol) flush(); cl.push(l); } flush();
+  }
+  // 3) Ecken neu aus den Geraden berechnen
+  for (const r of P.rooms) {
+    const L = r._L; delete r._L; if (!L || L.length < 3) continue;
+    const pts = L.map((B, i) => {
+      const A = L[(i + L.length - 1) % L.length], den = A.d[0] * B.d[1] - A.d[1] * B.d[0];
+      if (Math.abs(den) < 1e-6) return [(A.b[0] + B.a[0]) / 2, (A.b[1] + B.a[1]) / 2];
+      const t = ((B.m[0] - A.m[0]) * B.d[1] - (B.m[1] - A.m[1]) * B.d[0]) / den, p = [A.m[0] + A.d[0] * t, A.m[1] + A.d[1] * t];
+      return Math.hypot(p[0] - B.a[0], p[1] - B.a[1]) > 1.2 ? [B.a[0], B.a[1]] : p;
+    });
+    const out = []; for (const p of pts) if (!out.length || Math.hypot(p[0] - out[out.length - 1][0], p[1] - out[out.length - 1][1]) > .03) out.push(p);
+    if (out.length > 3 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < .03) out.pop();
+    if (out.length >= 3 && Math.abs(area(out)) > .3) r.pts = out;
+  }
+  // 4) nahe Ecken verschiedener Räume zusammenlegen, auf cm runden
+  const V = P.rooms.flatMap(r => r.pts);
+  for (let i = 0; i < V.length; i++) for (let j = i + 1; j < V.length; j++) if (V[i] !== V[j] && Math.hypot(V[i][0] - V[j][0], V[i][1] - V[j][1]) < .06) { V[j][0] = V[i][0]; V[j][1] = V[i][1]; }
+  P.rooms.forEach(r => r.pts.forEach(p => { p[0] = Math.round(p[0] * 100) / 100; p[1] = Math.round(p[1] * 100) / 100; }));
+  // 5) Türen/Fenster wieder genau auf die Wand legen
+  const segs = wallSegs();
+  for (const o of P.openings) { let best = null; for (const sg of segs) { const q = projSeg(o.x, o.y, sg); if (!best || q.d < best.d) best = q; } if (best && best.d < .4) { o.x = Math.round(best.x * 100) / 100; o.y = Math.round(best.y * 100) / 100; } }
+}
+
 /* ---- Geschosse ---- */
 const FNAMES = ['EG', 'OG', '2. OG', '3. OG', '4. OG'];
 function renderFloors() {
@@ -606,14 +669,18 @@ function addFloor(name) {
   P.floors.push(f); const i = P.floors.length - 1; P.cur = -1; P.cur = i; mirrorFloor(); undoStack.length = 0; sel = null; renderFloors(); geomDirty = true; need3d = true; save(); drawPlan();
   return i;
 }
+let floorAct = null;
+document.addEventListener('click', e => { if (e.target.id === 'fMove' || e.target.id === 'fAlign') { floorAct = e.target.id === 'fMove' ? 'move' : 'align'; $('#dlgYes').click(); } });
 $('#floors').onclick = async e => {
   const b = e.target.closest('[data-fl]'); if (!b) return;
   if (b.dataset.fl === 'add') { addFloor(); toast(P.floors[P.cur].name + ' angelegt – zeichne Räume oder importiere einen Grundriss (☰)'); return; }
   const i = +b.dataset.fl;
   if (i !== P.cur) { switchFloor(i); return; }
   const f = P.floors[i]; syncFloor();
-  const ok = await dialog('Geschoss', `<div class="f2"><div><label>Name</label><input type="text" id="fN" value="${esc(f.name)}"></div><div><label>Raumhöhe (m)</label><input type="number" id="fH" step="0.05" value="${f.H}" inputmode="decimal"></div></div><label class="btn file" style="margin-top:10px;width:100%;justify-content:center">Grundriss-Bild für ${esc(f.name)} importieren<input type="file" accept="image/*" class="pickPlan" data-here="1"></label><p class="hint">Geschosse liegen in 3D übereinander (Decke 25 cm). Reihenfolge: von unten nach oben.</p>${P.floors.length > 1 ? '<label class="toggle" style="display:flex;gap:8px;align-items:center;color:var(--acc);margin-top:8px"><input type="checkbox" id="fDel" style="width:20px;height:20px"> Dieses Geschoss löschen</label>' : ''}`);
+  const ok = await dialog('Geschoss', `<div class="f2"><div><label>Name</label><input type="text" id="fN" value="${esc(f.name)}"></div><div><label>Raumhöhe (m)</label><input type="number" id="fH" step="0.05" value="${f.H}" inputmode="decimal"></div></div>${i > 0 ? '<div class="row"><button class="btn" id="fMove">Geschoss verschieben</button><button class="btn" id="fAlign">An ' + esc(P.floors[i - 1].name) + ' ausrichten</button></div>' : ''}<label class="btn file" style="margin-top:10px;width:100%;justify-content:center">Grundriss-Bild für ${esc(f.name)} importieren<input type="file" accept="image/*" class="pickPlan" data-here="1"></label><p class="hint">Geschosse liegen in 3D übereinander (Decke 25 cm). Reihenfolge: von unten nach oben.</p>${P.floors.length > 1 ? '<label class="toggle" style="display:flex;gap:8px;align-items:center;color:var(--acc);margin-top:8px"><input type="checkbox" id="fDel" style="width:20px;height:20px"> Dieses Geschoss löschen</label>' : ''}`);
   if (!ok) return;
+  if (floorAct === 'move') { floorAct = null; setMode(false); setTool('fmove'); return; }
+  if (floorAct === 'align') { floorAct = null; snap(); toast(alignFloorAuto() ? 'An der äußeren Ecke ausgerichtet – mit „Geschoss verschieben“ feinjustieren' : 'Kein Grundriss zum Ausrichten'); changed(); return; }
   if ($('#fDel') && $('#fDel').checked) { P.floors.splice(i, 1); P.cur = Math.max(0, i - 1); mirrorFloor(); undoStack.length = 0; sel = null; renderFloors(); changed(); fitPlan(); return; }
   f.name = ($('#fN').value.trim() || f.name).slice(0, 20); P.H = clamp(+$('#fH').value || f.H, 2, 6); syncFloor(); renderFloors(); changed();
 };
@@ -635,7 +702,7 @@ async function calibAsk() {
   P.T = clamp(sc(P.T), .05, .6); P.Te = clamp(sc(P.Te || P.T), .05, .8);
   changed(); fitPlan(); fit3(); toast(`Maßstab angepasst (× ${fmt(k, 3)})`);
 }
-const HINTS = {sel: '', calib: 'Tippe Anfang und Ende einer Strecke, deren Länge du kennst – z. B. eine Maßkette im Vorlage-Bild oder eine Raumwand.', draw: 'Tippe die Ecken des Raums. Ersten Punkt antippen zum Schließen.', door: 'Tippe auf eine Wand, um eine Tür einzusetzen.', win: 'Tippe auf eine Wand, um ein Fenster einzusetzen.'};
+const HINTS = {fmove: 'Ziehe das ganze Geschoss an seinen Platz – Ecken rasten am Geschoss darunter ein. Hier tippen, wenn fertig.', sel: '', calib: 'Tippe Anfang und Ende einer Strecke, deren Länge du kennst – z. B. eine Maßkette im Vorlage-Bild oder eine Raumwand.', draw: 'Tippe die Ecken des Raums. Ersten Punkt antippen zum Schließen.', door: 'Tippe auf eine Wand, um eine Tür einzusetzen.', win: 'Tippe auf eine Wand, um ein Fenster einzusetzen.'};
 function setHint(t) { $('#hintTxt').textContent = t != null ? t : (tool === 'draw' && drawPts.length >= 3 ? 'Ersten Punkt antippen oder hier fertigstellen.' : HINTS[tool] || ''); }
 function setTool(t) {
   if (t === 'lib') { openSheet('lib'); return; }
@@ -645,7 +712,24 @@ function setTool(t) {
   $$('#tools button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); setHint(); drawPlan();
 }
 $$('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.t));
-$('#hintTxt').addEventListener('click', () => { if (tool === 'draw' && drawPts.length >= 3) finishDraw(); });
+$('#hintTxt').addEventListener('click', () => { if (tool === 'draw' && drawPts.length >= 3) finishDraw(); if (tool === 'fmove') { setTool('sel'); toast('Geschoss ausgerichtet'); } });
+function moveFloor(dx, dy) {
+  P.rooms.forEach(r => r.pts.forEach(p => { p[0] += dx; p[1] += dy; }));
+  P.openings.forEach(o => { o.x += dx; o.y += dy; }); P.items.forEach(i => { i.x += dx; i.y += dy; });
+  if (P.under) { P.under.x += dx; P.under.y += dy; }
+}
+function floorSnap(dx, dy) { // Versatz so anpassen, dass eine Ecke auf einer Ecke des Geschosses darunter liegt
+  if (!P.cur) return [dx, dy];
+  const lower = P.floors[P.cur - 1].rooms.flatMap(r => r.pts), mine = P.rooms.flatMap(r => r.pts); let best = null;
+  for (const a of mine) for (const b of lower) { const ex = b[0] - (a[0] + dx), ey = b[1] - (a[1] + dy), d = Math.hypot(ex, ey); if (d < .25 && (!best || d < best[2])) best = [ex, ey, d]; }
+  return best ? [dx + best[0], dy + best[1]] : [Math.round(dx * 20) / 20, Math.round(dy * 20) / 20];
+}
+function alignFloorAuto() { // äußere linke obere Ecke auf die des Geschosses darunter
+  if (!P.cur) return false;
+  const lo = P.floors[P.cur - 1].rooms.flatMap(r => r.pts), me = P.rooms.flatMap(r => r.pts); if (!lo.length || !me.length) return false;
+  const bx = Math.min(...lo.map(p => p[0])), by = Math.min(...lo.map(p => p[1])), mx = Math.min(...me.map(p => p[0])), my = Math.min(...me.map(p => p[1]));
+  moveFloor(bx - mx, by - my); return true;
+}
 async function newRoomDialog() {
   const v = await dialog('Neuer Raum', `<div class="f"><div style="grid-column:span 3"><label>Name</label><input type="text" id="dN" value="Raum ${P.rooms.length + 1}"></div><div><label>Breite innen (m)</label><input type="number" id="dW" value="4" step="0.05" inputmode="decimal"></div><div><label>Länge innen (m)</label><input type="number" id="dL" value="3.5" step="0.05" inputmode="decimal"></div></div><p class="hint">Der Raum wird rechts an die bestehenden Räume angesetzt – danach kannst du ihn verschieben und die Ecken ziehen.</p><label class="btn file" style="margin-top:10px;width:100%;justify-content:center">… oder ganzen Grundriss aus Bild erkennen<input type="file" accept="image/*" class="pickPlan"></label>`);
   if (!v) return;
@@ -672,8 +756,8 @@ function updateProps(open) {
     <div class="row"><button class="btn" id="pIn">Im 3D betreten</button><button class="btn red" id="pDel">Raum löschen</button></div>`;
   } else if (sel.kind === 'op') {
     const o = P.openings.find(q => q.id === sel.id); if (!o) { sel = null; closeSheet('props'); return; }
-    h = `<h2>${o.type === 'door' ? 'Tür' : 'Fenster'} <button class="btn x" data-close>Fertig</button></h2><div class="f">${num('pW', 'Breite', o.w, 0.05, 'm')}${num('pH', 'Höhe', o.h, 0.05, 'm')}${o.type === 'win' ? num('pS', 'Brüstung', o.sill, 0.05, 'm') : ''}</div>
-    <p class="hint">Im Plan antippen und an der Wand entlang ziehen.</p><div class="row"><button class="btn" id="pType">${o.type === 'door' ? 'In Fenster ändern' : 'In Tür ändern'}</button><button class="btn red" id="pDel">Entfernen</button></div>`;
+    h = `<h2>${o.type === 'door' ? (o.pass ? 'Durchgang' : 'Tür') : 'Fenster'} <button class="btn x" data-close>Fertig</button></h2><div class="f">${num('pW', 'Breite', o.w, 0.05, 'm')}${num('pH', 'Höhe', o.h, 0.05, 'm')}${o.type === 'win' ? num('pS', 'Brüstung', o.sill, 0.05, 'm') : ''}</div>
+    <p class="hint">Im Plan antippen und an der Wand entlang ziehen.</p><div class="row"><button class="btn" id="pType">${o.type === 'door' ? 'In Fenster ändern' : 'In Tür ändern'}</button>${o.type === 'door' ? `<button class="btn" id="pPass">${o.pass ? 'Tür einsetzen' : 'Durchgang ohne Tür'}</button>` : ''}<button class="btn red" id="pDel">Entfernen</button></div>`;
   } else if (sel.kind === 'item') {
     const it = P.items.find(q => q.id === sel.id); if (!it) { sel = null; closeSheet('props'); return; }
     h = `<h2>Möbel <button class="btn x" data-close>Fertig</button></h2><div class="f"><div style="grid-column:span 3"><label>Name</label><input type="text" id="pN" value="${esc(it.name)}"></div>
@@ -704,6 +788,7 @@ function bindProps() {
     $('#pDel').onclick = () => { snap(); P.rooms = P.rooms.filter(q => q !== o); select(null); changed(); };
   } else if (sel.kind === 'op') {
     on('pW', v => { o.w = clamp(+v, .3, 6); }); on('pH', v => { o.h = clamp(+v, .3, P.H); }); on('pS', v => { o.sill = clamp(+v, 0, P.H - .2); });
+    if ($('#pPass')) $('#pPass').onclick = () => { snap(); o.pass = !o.pass; changed(); updateProps(); };
     $('#pType').onclick = () => { snap(); if (o.type === 'door') Object.assign(o, {type: 'win', h: 1.3, sill: .9}); else Object.assign(o, {type: 'door', h: 2.05, sill: 0}); changed(); updateProps(); };
     $('#pDel').onclick = () => { snap(); P.openings = P.openings.filter(q => q !== o); select(null); changed(); };
   } else {
@@ -832,7 +917,7 @@ function buildScene() {
       if (op.a > pos) piece(pos, op.a, 0, Hh, wallC); const o = op.o, top = Math.min(Hh, (o.sill || 0) + o.h);
       if (o.sill > 0) piece(op.a, op.b, 0, o.sill, wallC); if (top < Hh) piece(op.a, op.b, top, Hh, wallC);
       if (o.type === 'win') { const m = (op.a + op.b) / 2; G.box(sg[0] + ux * m, o.sill, sg[1] + uy * m, op.b - op.a, top - o.sill, .02, rot, [.62, .78, .9, .32]); M.box(sg[0] + ux * m, o.sill - .03, sg[1] + uy * m, op.b - op.a + .02, .03, T + .06, rot, [.95, .95, .95]); }
-      else { const m = (op.a + op.b) / 2; M.box(sg[0] + ux * m, top - .001, sg[1] + uy * m, op.b - op.a, .05, T + .02, rot, hex('#e4ddd0')); }
+      else if (!o.pass) { const m = (op.a + op.b) / 2; M.box(sg[0] + ux * m, top - .001, sg[1] + uy * m, op.b - op.a, .05, T + .02, rot, hex('#e4ddd0')); }
       pos = Math.max(pos, op.b);
     }
     if (pos < L + T / 2) piece(pos, L + T / 2, 0, Hh, wallC);
@@ -1097,6 +1182,7 @@ function fillSet() {
   const A2 = P.rooms.reduce((s, r) => s + innerArea(r), 0); $('#sum').textContent = `${P.rooms.length} Räume · ${fmt(A2, 1)} m² Grundfläche (lichte Maße) · ${P.items.length} Möbel. Flächen und Raummaße zeigt die App immer als Innenmaß von Wand zu Wand.`;
 }
 $('#gear').onclick = () => { fillSet(); openSheet('set'); };
+$('#tidyBtn').onclick = () => { if (!P.rooms.length) { toast('Noch keine Räume'); return; } snap(); const before = P.rooms.reduce((a, r) => a + r.pts.length, 0); tidyFloor(); const after = P.rooms.reduce((a, r) => a + r.pts.length, 0); changed(); closeSheets(); toast(`Bereinigt: ${before - after} überflüssige Ecken entfernt – Rückgängig möglich`); };
 $('#calibBtn').onclick = () => { if (!P.rooms.length && !P.under) { toast('Noch kein Grundriss vorhanden'); return; } closeSheets(); setMode(false); setTool('calib'); };
 $('#sH').onchange = e => { snap(); P.H = clamp(+e.target.value || 2.5, 2, 6); changed(); fillSet(); };
 $('#sT').onchange = e => { snap(); P.T = clamp((+e.target.value || 20) / 100, .05, .6); changed(); fillSet(); };
@@ -1127,7 +1213,7 @@ function sanitizeFloor(j, images) {
   const T0 = clamp(n(j.T) || .2, .05, .6);
   return {H: clamp(n(j.H) || 2.5, 2, 6), T: T0, Te: clamp(n(j.Te) || T0, .05, .8), under,
     rooms: (j.rooms || []).filter(r => Array.isArray(r.pts) && r.pts.length >= 3).map(r => ({id: String(r.id || uid()), name: String(r.name || 'Raum'), floor: col(r.floor), pts: r.pts.map(p => [n(p[0]), n(p[1])])})),
-    openings: (j.openings || []).map(o => ({id: String(o.id || uid()), type: o.type === 'win' ? 'win' : 'door', x: n(o.x), y: n(o.y), w: n(o.w) || .9, h: n(o.h) || 2, sill: n(o.sill)})),
+    openings: (j.openings || []).map(o => ({id: String(o.id || uid()), type: o.type === 'win' ? 'win' : 'door', x: n(o.x), y: n(o.y), w: n(o.w) || .9, h: n(o.h) || 2, sill: n(o.sill), pass: !!o.pass})),
     items: (j.items || []).map(i => ({id: String(i.id || uid()), type: CAT[i.type] || i.type === 'foto' ? i.type : 'kommode', name: String(i.name || 'Möbel'), x: n(i.x), y: n(i.y), rot: n(i.rot), w: n(i.w) || .5, d: n(i.d) || .5, h: n(i.h) || .5, elev: n(i.elev), color: col(i.color), img: i.img && images[i.img] ? String(i.img) : undefined, link: typeof i.link === 'string' && /^https?:\/\//.test(i.link) ? i.link : ''}))};
 }
 
@@ -1328,16 +1414,19 @@ function applyRecog(replace) {
   const T = P.T;
   for (const o of R.openings) {
     const w = clamp(r2(o.w * m + (o.type === 'door' ? .05 : 0)), .5, 4);
-    P.openings.push(o.type === 'door' ? {id: uid(), type: 'door', x: X(o.x), y: Y(o.y), w: Math.min(w, 2.4), h: 2.05, sill: 0} : {id: uid(), type: 'win', x: X(o.x), y: Y(o.y), w, h: 1.3, sill: .9});
+    P.openings.push(o.type === 'door' ? {id: uid(), type: 'door', x: X(o.x), y: Y(o.y), w: Math.min(w, 3), h: 2.05, sill: 0, pass: w > 1.4} : {id: uid(), type: 'win', x: X(o.x), y: Y(o.y), w, h: 1.3, sill: .9});
   }
   // Außenwand-Stärke grob übernehmen
   if (replace) { P.T = clamp(Math.round(R.Tin * m * 100) / 100, .06, .4); P.Te = clamp(Math.round(R.T * m * 100) / 100, P.T, .8); }
+  tidyFloor();
+  const placedAlign = P.cur > 0 && replace;
   if ($('#recKeep').checked) {
     const k = Math.min(1, 1600 / Math.max(REC.w, REC.h)), c = document.createElement('canvas'); c.width = Math.round(REC.w * k); c.height = Math.round(REC.h * k); c.getContext('2d').drawImage(REC.cv, 0, 0, c.width, c.height);
     const id = uid(); P.images[id] = c.toDataURL('image/jpeg', .8);
     if (P.under && !replace) delete P.images[P.under.img];
     P.under = {img: id, x: offX - b[0] * m, y: offY - b[1] * m, mpp: m / k, w: c.width, h: c.height, op: .45, show: true};
   }
+  if (placedAlign) alignFloorAuto();
   $('#rec').classList.remove('on'); REC.on = false; sel = null; setMode(false); changed(); fitPlan(); fit3();
   renderFloors();
   toast(`${P.floors[P.cur].name}: ${R.rooms.length} Räume übernommen – Ecken und Türen kannst du jetzt noch korrigieren`);
